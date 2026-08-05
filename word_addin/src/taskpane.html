@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=Edge" />
+    <title>Journal Automation Engine</title>
+    <script type="text/javascript" src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="taskpane.css?v=6" />
+</head>
+<body>
+    <!-- ── Loading Overlay ───────────────────────────────── -->
+    <div id="loading-overlay" style="display:none;">
+        <div class="loader-wrap">
+            <div class="spinner"></div>
+            <p class="loader-text" id="loader-text">Analyzing document…</p>
+        </div>
+    </div>
+
+    <!-- ── Header ─────────────────────────────────────────── -->
+    <div id="header">
+        <div class="header-logo">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <h1>Journal Engine</h1>
+        </div>
+        <p>SI Style Guide Copyeditor</p>
+    </div>
+
+    <!-- ── Language Toggle ────────────────────────────────── -->
+    <div id="lang-bar">
+        <span class="lang-label">Language Variant:</span>
+        <div class="lang-toggle" id="lang-toggle">
+            <button class="lang-btn active" id="btn-lang-uk" onclick="setLanguage('uk')">🇬🇧 British</button>
+            <button class="lang-btn" id="btn-lang-us" onclick="setLanguage('us')">🇺🇸 American</button>
+        </div>
+    </div>
+
+    <!-- ── Check Options ─────────────────────────────────── -->
+    <div id="check-panel">
+        <div class="check-panel-title">Checks to Run</div>
+        <div class="check-grid">
+            <label class="check-chip" id="chip-spelling">
+                <input type="checkbox" id="filter-spelling" checked>
+                <span class="chip-icon">🔤</span>
+                <span class="chip-text">Spelling</span>
+            </label>
+            <label class="check-chip" id="chip-grammar">
+                <input type="checkbox" id="filter-grammar" checked>
+                <span class="chip-icon">✏️</span>
+                <span class="chip-text">Grammar</span>
+            </label>
+            <label class="check-chip" id="chip-punctuation">
+                <input type="checkbox" id="filter-punctuation" checked>
+                <span class="chip-icon">📌</span>
+                <span class="chip-text">Punctuation</span>
+            </label>
+            <label class="check-chip" id="chip-numbers">
+                <input type="checkbox" id="filter-numbers" checked>
+                <span class="chip-icon">🔢</span>
+                <span class="chip-text">Numbers &amp; Units</span>
+            </label>
+            <label class="check-chip" id="chip-symbols">
+                <input type="checkbox" id="filter-symbols" checked>
+                <span class="chip-icon">%</span>
+                <span class="chip-text">Symbols</span>
+            </label>
+            <label class="check-chip" id="chip-structure">
+                <input type="checkbox" id="filter-structure" checked>
+                <span class="chip-icon">📐</span>
+                <span class="chip-text">Structure</span>
+            </label>
+            <label class="check-chip" id="chip-references">
+                <input type="checkbox" id="filter-references" checked>
+                <span class="chip-icon">📚</span>
+                <span class="chip-text">References</span>
+            </label>
+            <label class="check-chip" id="chip-wording">
+                <input type="checkbox" id="filter-wording" checked>
+                <span class="chip-icon">💬</span>
+                <span class="chip-text">Word Usage</span>
+            </label>
+        </div>
+    </div>
+
+    <!-- ── Action Bar ─────────────────────────────────────── -->
+    <div id="action-bar">
+        <button id="btn-analyze" class="btn-primary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="8" stroke="white" stroke-width="2"/><path d="M21 21l-4.35-4.35" stroke="white" stroke-width="2" stroke-linecap="round"/></svg>
+            Analyze
+        </button>
+        <button id="btn-accept-all" class="btn-success" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M20 6L9 17l-5-5" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Accept All
+        </button>
+        <button id="btn-clear" class="btn-ghost" onclick="clearAll()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            Clear
+        </button>
+    </div>
+
+    <!-- ── Status / Summary Bar ───────────────────────────── -->
+    <div id="summary-bar" style="display:none;">
+        <div class="summary-chip" id="sum-total">0 issues</div>
+        <div class="summary-chip error" id="sum-errors">0 errors</div>
+        <div class="summary-chip warning" id="sum-warnings">0 warnings</div>
+    </div>
+
+    <div id="status-message">Configure checks above, then click Analyze.</div>
+
+    <!-- ── Issues List ───────────────────────────────────── -->
+    <div id="issues-container">
+        <!-- Initial empty state -->
+        <div class="empty-state" id="initial-empty-state">
+            <div class="empty-state-icon">📋</div>
+            <p>Open a document in Word, configure the checks above, then click <strong>Analyze</strong> to begin copyediting.</p>
+        </div>
+    </div>
+
+    <script src="taskpane.js?v=6"></script>
+</body>
+</html>

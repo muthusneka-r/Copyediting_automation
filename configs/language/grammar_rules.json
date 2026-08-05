@@ -1,0 +1,34 @@
+{
+    "uk": {
+        "collective_nouns": "plural",
+        "present_perfect": "present_perfect",
+        "possession": "have_got",
+        "neednt": true,
+        "shall": true,
+        "gotten": "got",
+        "different": "different to",
+        "oxford_comma": "journal_defined",
+        "date_format": "DD Month YYYY",
+        "quotes": {
+            "primary": "single",
+            "nested": "double",
+            "punctuation_inside": false
+        }
+    },
+    "us": {
+        "collective_nouns": "singular",
+        "present_perfect": "simple_past",
+        "possession": "have",
+        "neednt": false,
+        "shall": false,
+        "gotten": "gotten",
+        "different": "different from",
+        "oxford_comma": "always",
+        "date_format": "Month DD, YYYY",
+        "quotes": {
+            "primary": "double",
+            "nested": "single",
+            "punctuation_inside": true
+        }
+    }
+}

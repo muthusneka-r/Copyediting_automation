@@ -1,0 +1,38 @@
+{
+    "uk_to_us": {
+        "maths": "math",
+        "holiday": "vacation",
+        "flat": "apartment",
+        "lift": "elevator",
+        "petrol": "gasoline",
+        "lorry": "truck",
+        "motorway": "highway",
+        "post": "mail",
+        "postcode": "ZIP code",
+        "mobile": "cell phone",
+        "film": "movie",
+        "biscuit": "cookie",
+        "chips": "fries",
+        "crisps": "chips",
+        "autumn": "fall",
+        "timetable": "schedule"
+    },
+    "us_to_uk": {
+        "math": "maths",
+        "vacation": "holiday",
+        "apartment": "flat",
+        "elevator": "lift",
+        "gasoline": "petrol",
+        "truck": "lorry",
+        "highway": "motorway",
+        "mail": "post",
+        "ZIP code": "postcode",
+        "cell phone": "mobile",
+        "movie": "film",
+        "cookie": "biscuit",
+        "fries": "chips",
+        "chips": "crisps",
+        "fall": "autumn",
+        "schedule": "timetable"
+    }
+}

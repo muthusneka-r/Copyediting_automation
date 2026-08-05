@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Journal Automation Engine — AI-Powered Manuscript Checker</title>
+  <meta name="description" content="Upload your journal manuscript and get instant AI-powered style, grammar, and compliance checks against the Sage India Journal Style Guide." />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>" />
+</head>
+<body>
+
+<div class="app-shell">
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       SIDEBAR
+  ═══════════════════════════════════════════════════════════════════ -->
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <span class="emoji">📚</span>
+      <span>Journal Engine</span>
+    </div>
+
+    <!-- Upload -->
+    <div>
+      <p class="sidebar-section">📄 Manuscript</p>
+      <label class="drop-zone" id="drop-zone">
+        <input type="file" id="file-input" accept=".docx" />
+        <div class="dz-icon" id="dz-icon">📄</div>
+        <div class="dz-label" id="dz-label">Drop your .docx file here</div>
+        <div class="dz-hint">or click to browse</div>
+      </label>
+      <p id="file-name-display" style="font-size:0.72rem;color:#64748b;margin-top:0.4rem;text-align:center;word-break:break-all;"></p>
+    </div>
+
+    <!-- Config -->
+    <div>
+      <p class="sidebar-section">⚙️ Configuration</p>
+      <label for="select-config">Rule Configuration</label>
+      <select id="select-config">
+        <option value="sage_india.json">Sage India</option>
+      </select>
+
+      <label for="select-lang" style="margin-top:0.75rem;">Target Language</label>
+      <select id="select-lang">
+        <option value="auto">Auto-Detect</option>
+        <option value="uk">UK English</option>
+        <option value="us">US English</option>
+      </select>
+    </div>
+
+    <!-- AI -->
+    <div>
+      <p class="sidebar-section">✨ AI Verification (Optional)</p>
+      <label for="gemini-key">Gemini API Key</label>
+      <input type="password" id="gemini-key" placeholder="AIza..." autocomplete="off" />
+      <p style="font-size:0.68rem;color:#475569;margin-top:0.35rem;">
+        Enables advanced grammar &amp; style AI checks. Free tier works.
+      </p>
+    </div>
+
+    <!-- Action buttons -->
+    <div style="margin-top:auto;display:flex;flex-direction:column;gap:0.5rem;">
+      <button class="btn btn-primary" id="btn-run" disabled>
+        🔍 Run Engine
+      </button>
+      <button class="btn btn-ghost" id="btn-reset" style="display:none;">
+        🔄 Reset / New File
+      </button>
+    </div>
+
+    <!-- How it works -->
+    <details style="font-size:0.76rem;color:#64748b;cursor:pointer;">
+      <summary style="color:#94a3b8;font-weight:600;margin-bottom:0.4rem;">ℹ️ How it works</summary>
+      <ol style="padding-left:1.2rem;line-height:1.8;">
+        <li>Upload your <code>.docx</code> manuscript</li>
+        <li>Engine runs a dry scan</li>
+        <li>Review &amp; accept/reject each fix</li>
+        <li>Apply &amp; download corrected doc</li>
+      </ol>
+    </details>
+  </aside>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       MAIN CONTENT
+  ═══════════════════════════════════════════════════════════════════ -->
+  <main class="main" id="main-content">
+
+    <!-- Header -->
+    <div class="main-header">
+      <h1>📚 AI-Powered Journal Style Automation Engine</h1>
+      <p>Upload a DOCX manuscript to validate and correct it against the Sage India Journal Style Guide.</p>
+    </div>
+
+    <!-- Stage banner -->
+    <div class="stage-banner" id="stage-banner">
+      <span class="stage-step active" id="s1">⬜ 1. Analyse</span>
+      <span class="stage-arrow">→</span>
+      <span class="stage-step" id="s2">⬜ 2. Review &amp; Confirm</span>
+      <span class="stage-arrow">→</span>
+      <span class="stage-step" id="s3">⬜ 3. Apply &amp; Download</span>
+    </div>
+
+    <!-- ── STAGE 1: Upload prompt ── -->
+    <div id="stage-upload">
+      <div class="upload-area">
+        <div class="big-icon">📄</div>
+        <h2>Upload a manuscript to get started</h2>
+        <p>Use the sidebar to upload your <code>.docx</code> file and configure the engine.</p>
+      </div>
+    </div>
+
+    <!-- ── STAGE 2: Review results ── -->
+    <div id="stage-review" style="display:none;">
+
+      <!-- Metrics -->
+      <div class="metrics-grid" id="metrics-grid"></div>
+
+      <!-- Acceptance bar -->
+      <div class="accept-pct" id="accept-pct-label"></div>
+      <div class="accept-bar-wrap"><div class="accept-bar-fill" id="accept-bar" style="width:0%"></div></div>
+
+      <!-- Tabs -->
+      <div class="tabs" id="tabs-bar">
+        <button class="tab-btn active" data-tab="tab-fixes"  id="tab-btn-fixes" >🔍 Fixes (<span id="cnt-fixes">0</span>)</button>
+        <button class="tab-btn"        data-tab="tab-issues" id="tab-btn-issues">⚠️ Issues (<span id="cnt-issues">0</span>)</button>
+        <button class="tab-btn"        data-tab="tab-queries"id="tab-btn-queries">✍️ Queries (<span id="cnt-queries">0</span>)</button>
+        <button class="tab-btn"        data-tab="tab-report" id="tab-btn-report" >📋 Full Report</button>
+      </div>
+
+      <!-- Tab: Fixes -->
+      <div class="tab-panel active" id="tab-fixes">
+        <div id="fixes-container"></div>
+      </div>
+
+      <!-- Tab: Issues -->
+      <div class="tab-panel" id="tab-issues">
+        <div id="issues-container"></div>
+      </div>
+
+      <!-- Tab: Queries -->
+      <div class="tab-panel" id="tab-queries">
+        <div id="queries-container"></div>
+      </div>
+
+      <!-- Tab: Full Report -->
+      <div class="tab-panel" id="tab-report">
+        <div class="section-title">Complete Fix &amp; Issue Log</div>
+        <div class="report-table-wrap" id="report-table-container"></div>
+      </div>
+
+      <!-- Apply button -->
+      <div style="display:flex;justify-content:flex-end;margin-top:1.5rem;gap:1rem;align-items:center;">
+        <span id="apply-summary" style="font-size:0.82rem;color:#64748b;"></span>
+        <button class="btn btn-primary" id="btn-apply" style="width:auto;min-width:180px;">
+          ✅ Apply &amp; Download
+        </button>
+      </div>
+    </div>
+
+    <!-- ── STAGE 3: Done ── -->
+    <div id="stage-done" style="display:none;">
+      <div class="metrics-grid" id="done-metrics-grid"></div>
+
+      <div style="background:rgba(74,222,128,0.07);border:1px solid rgba(74,222,128,0.2);border-radius:12px;padding:1rem 1.25rem;margin-bottom:1.5rem;">
+        <span style="font-size:1.1rem;">✅</span>
+        <strong id="done-msg" style="color:#4ade80;margin-left:0.5rem;"></strong>
+      </div>
+
+      <div class="section-title">📥 Download Centre</div>
+      <div class="download-zone">
+        <button class="btn btn-ghost" id="btn-dl-original">⬇️ Original Manuscript</button>
+        <button class="btn btn-download" id="btn-dl-corrected">⬇️ Corrected Manuscript</button>
+      </div>
+
+      <!-- Word comparison tip -->
+      <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:1.25rem;margin-top:1rem;">
+        <h3 style="font-size:0.9rem;font-weight:700;color:var(--text-primary);margin-bottom:0.6rem;">📄 Word Track-Changes Comparison</h3>
+        <p style="font-size:0.82rem;color:var(--text-sec);">For a pixel-perfect diff with Track Changes highlighting:</p>
+        <ol style="font-size:0.8rem;color:#94a3b8;padding-left:1.4rem;margin-top:0.5rem;line-height:1.8;">
+          <li>Download both manuscripts above.</li>
+          <li>Open <strong>Microsoft Word → Review → Compare → Compare Documents</strong>.</li>
+          <li>Set Original and Corrected files, click <strong>OK</strong>.</li>
+        </ol>
+      </div>
+    </div>
+
+    <!-- Error display -->
+    <div id="error-container" style="display:none;"></div>
+
+  </main>
+</div>
+
+<!-- Loading overlay -->
+<div class="loading-overlay" id="loading-overlay" style="display:none;">
+  <div class="spinner"></div>
+  <div class="loading-label" id="loading-label">Analysing manuscript…</div>
+  <div class="loading-step"  id="loading-step">Please wait</div>
+</div>
+
+<!-- Toast container -->
+<div id="toast-container"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

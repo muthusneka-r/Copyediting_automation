@@ -1,0 +1,20 @@
+{
+  "publisher": "Sage India",
+  "version": "1.0",
+  "abstract_min_words": 150,
+  "abstract_max_words": 250,
+  "back_matter_declarations": [
+    "Declaration of Conflicting Interests",
+    "Funding",
+    "Acknowledgements"
+  ],
+  "checkers": [
+    "front_matter",
+    "back_matter",
+    "headings",
+    "tables_figures",
+    "consistency",
+    "accessibility",
+    "references"
+  ]
+}

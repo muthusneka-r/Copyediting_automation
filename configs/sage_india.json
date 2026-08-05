@@ -1,0 +1,303 @@
+{
+    "publisher": "Sage India",
+    "version": "1.1",
+    "abstract_min_words": 150,
+    "abstract_max_words": 250,
+    "rules": [
+        {
+            "rule_id": "SPELLING_UK",
+            "category": "Spelling",
+            "severity": "Error",
+            "auto_fix": true,
+            "description": "Sage India requires UK spelling instead of US spelling."
+        },
+        {
+            "rule_id": "SPACING_MULTIPLE",
+            "category": "Typography",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Removes multiple spaces between words.",
+            "pattern": " {2,}",
+            "replacement": " "
+        },
+        {
+            "rule_id": "BIASED_CHAIRMAN",
+            "category": "Word Usage",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Avoid biased words like chairman.",
+            "pattern": "\\bchairman\\b",
+            "replacement": "chairperson"
+        },
+        {
+            "rule_id": "BIASED_PRONOUNS_HE_SHE",
+            "category": "Word Usage",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Avoid biased pronouns like he/she.",
+            "pattern": "\\b(he/she|s/he)\\b",
+            "replacement": "they"
+        },
+        {
+            "rule_id": "BIASED_PRONOUNS_HIS_HER",
+            "category": "Word Usage",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Avoid biased pronouns like his/her.",
+            "pattern": "\\bhis/her\\b",
+            "replacement": "their"
+        },
+        {
+            "rule_id": "PUNC_002",
+            "category": "Punctuation",
+            "severity": "Error",
+            "auto_fix": true,
+            "description": "Ensure single space after a period.",
+            "pattern": "\\.  ",
+            "replacement": ". "
+        },
+        {
+            "rule_id": "PERCENT_001",
+            "category": "Symbols",
+            "severity": "Error",
+            "auto_fix": true,
+            "description": "Use '%' symbol instead of 'per cent' or 'percent'.",
+            "pattern": "(?i)\\b(per cent|percent)\\b",
+            "replacement": "%"
+        },
+        {
+            "rule_id": "HYPHEN_NON_NEGATIVE",
+            "category": "Typography",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Hyphenate non-negative as per style guide.",
+            "pattern": "\\bnonnegative\\b",
+            "replacement": "non-negative"
+        },
+        {
+            "rule_id": "HYPHEN_PRE_IMAGE",
+            "category": "Typography",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Hyphenate pre-image as per style guide.",
+            "pattern": "\\bpreimage\\b",
+            "replacement": "pre-image"
+        },
+        {
+            "rule_id": "HYPHEN_DE_EXCITATION",
+            "category": "Typography",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Hyphenate de-excitation as per style guide.",
+            "pattern": "\\bdeexcitation\\b",
+            "replacement": "de-excitation"
+        },
+        {
+            "rule_id": "UNITS_REPEATED",
+            "category": "Numbers & Units",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Units should not be repeated in ranges (e.g., 10-15 mg NEVER 10 mg-15 mg).",
+            "pattern": "(\\d+)\\s*(mg|cm|kg|km|Hz)\\s*(?:-|–|to)\\s*(\\d+)\\s*\\2",
+            "replacement": "\\g<1>-\\g<3> \\g<2>"
+        },
+        {
+            "rule_id": "PERCENT_REPEAT",
+            "category": "Numbers & Units",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Percentage symbols must be repeated in ranges (e.g., 5% to 6%).",
+            "pattern": "(\\d+)\\s*(?:-|–|to)\\s*(\\d+)\\s*%",
+            "replacement": "\\g<1>% to \\g<2>%"
+        },
+        {
+            "rule_id": "CURRENCY_MILLIONS",
+            "category": "Numbers & Units",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Currency abbreviation for millions is 'm', not 'millions' or 'mlns'.",
+            "pattern": "(£|\\$|AU\\$|₹)\\s*([\\d\\.]+)\\s*(?:million|millions|mlns)\\b",
+            "replacement": "\\g<1>\\g<2>m"
+        },
+        {
+            "rule_id": "DECADES_APOSTROPHE",
+            "category": "Dates",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Do not use an apostrophe in decades (e.g., 1980s, not 1980's).",
+            "pattern": "\\b(19|20)(\\d{2})['’]s\\b",
+            "replacement": "\\g<1>\\g<2>s"
+        },
+        {
+            "rule_id": "EMAIL_CASING",
+            "category": "Word Usage",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Standardize e-mail casing to 'E-mail:'",
+            "pattern": "\\b[Ee](?:-?)mail\\s*:",
+            "replacement": "E-mail:"
+        },
+        {
+            "rule_id": "GRACEFUL_NEGATION",
+            "category": "Word Usage",
+            "severity": "Warning",
+            "auto_fix": false,
+            "description": "Use a graceful alternative to negation: 'fails to respond' instead of 'does not respond'.",
+            "pattern": "\\b(?:does not|do not)\\s+respond\\b",
+            "replacement": ""
+        },
+        {
+            "rule_id": "CONTRACTION_PERIODS",
+            "category": "Punctuation",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Contractions like Dr, Mr, Ltd should not have full points.",
+            "pattern": "\\b(Dr|Mr|Mrs|Ms|Ltd|St)\\.\\s",
+            "replacement": "\\g<1> "
+        },
+        {
+            "rule_id": "UNIT_SPACING",
+            "category": "Numbers & Units",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Numerals and units should be separated by a space (e.g., 100 km).",
+            "pattern": "\\b(\\d+)(km|kg|cm|mm|mg|Hz|ml|min)\\b",
+            "replacement": "\\g<1> \\g<2>"
+        },
+        {
+            "rule_id": "EG_IE_COMMA",
+            "category": "Punctuation",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Comma always follows e.g. or i.e.",
+            "pattern": "\\b(e\\.g\\.|i\\.e\\.)(?!\\s*,)",
+            "replacement": "\\g<1>,"
+        },
+        {
+            "rule_id": "UK_US_APPENDICES",
+            "category": "Spelling",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Use 'appendices' instead of 'appendixes'.",
+            "pattern": "(?i)\\bappendixes\\b",
+            "replacement": "appendices"
+        },
+        {
+            "rule_id": "UK_US_INDICES",
+            "category": "Spelling",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Use 'indices' instead of 'indexes'.",
+            "pattern": "(?i)\\bindexes\\b",
+            "replacement": "indices"
+        },
+        {
+            "rule_id": "FOREIGN_VIS_A_VIS",
+            "category": "Spelling",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Foreign anglicized words should be Roman with no accents (vis-a-vis).",
+            "pattern": "(?i)\\bvis-à-vis\\b",
+            "replacement": "vis-a-vis"
+        },
+        {
+            "rule_id": "FOREIGN_A_PRIORI",
+            "category": "Spelling",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Foreign anglicized words should be Roman with no accents (a priori).",
+            "pattern": "(?i)\\bà priori\\b",
+            "replacement": "a priori"
+        },
+        {
+            "rule_id": "FIG_CITATION_FORMAT",
+            "category": "Formatting",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Cite figures as 'Figure N', not abbreviated 'fig. N' or 'Fig. N'.",
+            "pattern": "\\bfig\\.?\\s*(\\d+)",
+            "replacement": "Figure \\1"
+        },
+        {
+            "rule_id": "TABLE_CITATION_FORMAT",
+            "category": "Formatting",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Cite tables as 'Table N', not abbreviated 'tab. N' or 'Tab. N'.",
+            "pattern": "\\btab\\.?\\s*(\\d+)",
+            "replacement": "Table \\1"
+        },
+        {
+            "rule_id": "ELLIPSIS_UNICODE",
+            "category": "Punctuation",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Use Unicode ellipsis character (…) instead of three dots (...).",
+            "pattern": "\\.{3}",
+            "replacement": "…"
+        },
+        {
+            "rule_id": "DATA_PLURAL",
+            "category": "Grammar",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "'Data' is plural; use 'data are' or 'data were', not 'data is' or 'data was'.",
+            "pattern": "\\bdata\\s+is\\b",
+            "replacement": "data are"
+        },
+        {
+            "rule_id": "DATA_PLURAL_PAST",
+            "category": "Grammar",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "'Data' is plural; use 'data were', not 'data was'.",
+            "pattern": "\\bdata\\s+was\\b",
+            "replacement": "data were"
+        },
+        {
+            "rule_id": "DOUBLE_QUOTES_OPEN",
+            "category": "Punctuation",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "Use double typographic opening quote (\u201c) instead of straight quote or single quote.",
+            "pattern": "(?<=[\\s(\\[{,;])'([^']+)'(?=[\\s.,;:!?)}\\]])",
+            "replacement": "\u201c\\1\u201d"
+        },
+        {
+            "rule_id": "SERIAL_COMMA",
+            "category": "Punctuation",
+            "severity": "Warning",
+            "auto_fix": false,
+            "description": "Sage India uses the serial (Oxford) comma before 'and'/'or' in a list of three or more items (manual review required).",
+            "pattern": "(\\w+),\\s+(\\w+)\\s+and\\s+(\\w+)",
+            "replacement": ""
+        },
+        {
+            "rule_id": "DOI_FORMAT",
+            "category": "References",
+            "severity": "Warning",
+            "auto_fix": true,
+            "description": "DOIs must use the full URL form: https://doi.org/10.XXXX",
+            "pattern": "(?<![/\\w])doi:\\s*(10\\.\\d{4,}[^\\s]*)",
+            "replacement": "https://doi.org/\\1"
+        },
+        {
+            "rule_id": "AFFL_TAG_MISSING",
+            "category": "Structure",
+            "severity": "Error",
+            "auto_fix": false,
+            "description": "Affiliation paragraph must be tagged with <Affl>.",
+            "pattern": "^\\d+Department\\b",
+            "replacement": ""
+        },
+        {
+            "rule_id": "COMPOUND_ADJ_HYPHEN",
+            "category": "Typography",
+            "severity": "Warning",
+            "auto_fix": false,
+            "description": "Compound adjectives before a noun should be hyphenated (e.g., 'well-known', 'high-quality'). Manual review required.",
+            "pattern": "\\b(well|high|low|long|short|large|small|full|cross|self|non|pre|post)\\s+(\\w+)\\s+(\\w+)",
+            "replacement": ""
+        }
+    ]
+}

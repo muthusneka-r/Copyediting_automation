@@ -1,0 +1,22 @@
+{
+    "uk_to_us": {
+        "learnt": "learned",
+        "dreamt": "dreamed",
+        "burnt": "burned",
+        "spoilt": "spoiled",
+        "smelt": "smelled",
+        "leapt": "leaped",
+        "knelt": "kneeled",
+        "spelt": "spelled"
+    },
+    "us_to_uk": {
+        "learned": "learnt",
+        "dreamed": "dreamt",
+        "burned": "burnt",
+        "spoiled": "spoilt",
+        "smelled": "smelt",
+        "leaped": "leapt",
+        "kneeled": "knelt",
+        "spelled": "spelt"
+    }
+}

@@ -1,0 +1,16 @@
+{
+    "uk_to_us": {
+        "at the weekend": "on the weekend",
+        "in a team": "on a team",
+        "Monday to Friday": "Monday through Friday",
+        "write to someone": "write someone",
+        "in hospital": "in the hospital"
+    },
+    "us_to_uk": {
+        "on the weekend": "at the weekend",
+        "on a team": "in a team",
+        "Monday through Friday": "Monday to Friday",
+        "write someone": "write to someone",
+        "in the hospital": "in hospital"
+    }
+}
