@@ -120,23 +120,51 @@ async function analyzeDocument() {
             var selection = context.document.getSelection();
             var paragraphs = selection.paragraphs;
             paragraphs.load('items');
+            var body = context.document.body;
+            var bodyParagraphs = body.paragraphs;
+            bodyParagraphs.load('items');
             await context.sync();
 
             var text = '';
             var targetParagraphs = paragraphs;
+            var globalIndices = [];
 
             if (paragraphs.items.length > 0) {
                 for (var i = 0; i < paragraphs.items.length; i++) {
                     paragraphs.items[i].load('text');
                 }
+                for (var i = 0; i < bodyParagraphs.items.length; i++) {
+                    bodyParagraphs.items[i].load('text');
+                }
                 await context.sync();
 
+                // Map each selected paragraph to its global index in the document
+                var lastFoundGlobalIdx = 0;
                 var paraTexts = [];
                 for (var i = 0; i < paragraphs.items.length; i++) {
                     var pText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
                     if (pText.trim().length > 0) {
                         paraTexts.push(pText);
                     }
+                    
+                    var foundIdx = -1;
+                    // Match paragraph text sequentially to find correct index (handles duplicate text correctly)
+                    for (var j = lastFoundGlobalIdx; j < bodyParagraphs.items.length; j++) {
+                        if (bodyParagraphs.items[j].text === paragraphs.items[i].text) {
+                            foundIdx = j;
+                            lastFoundGlobalIdx = j + 1;
+                            break;
+                        }
+                    }
+                    if (foundIdx === -1) {
+                        for (var j = 0; j < bodyParagraphs.items.length; j++) {
+                            if (bodyParagraphs.items[j].text === paragraphs.items[i].text) {
+                                foundIdx = j;
+                                break;
+                            }
+                        }
+                    }
+                    globalIndices.push(foundIdx !== -1 ? foundIdx : i);
                 }
                 text = paraTexts.join('\n');
             }
@@ -146,20 +174,14 @@ async function analyzeDocument() {
                 showLoader('Reading full document…');
                 setStatus('Reading full document…');
                 
-                var body = context.document.body;
-                paragraphs = body.paragraphs;
-                paragraphs.load('items');
-                await context.sync();
-
-                for (var i = 0; i < paragraphs.items.length; i++) {
-                    paragraphs.items[i].load('text');
-                }
-                await context.sync();
-
+                paragraphs = bodyParagraphs;
+                
                 paraTexts = [];
+                globalIndices = [];
                 for (var i = 0; i < paragraphs.items.length; i++) {
                     var pText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
                     paraTexts.push(pText);
+                    globalIndices.push(i);
                 }
                 text = paraTexts.join('\n');
                 targetParagraphs = paragraphs;
@@ -197,6 +219,16 @@ async function analyzeDocument() {
             }
 
             var issues = await response.json();
+            
+            // Map each issue's local selection paragraph index to its global document index
+            issues.forEach(function(issue) {
+                if (issue.para_index !== undefined && globalIndices[issue.para_index] !== undefined) {
+                    issue.global_para_index = globalIndices[issue.para_index];
+                } else {
+                    issue.global_para_index = issue.para_index;
+                }
+            });
+
             currentIssues = issues;
 
             hideLoader();
@@ -449,18 +481,19 @@ async function syncSelectionToCard() {
             var selText = (selection.text || '').trim();
             if (!selText) return;
 
-            // Match selected text to a para_index
+            // Match selected text to a global_para_index
             for (var i = 0; i < currentIssues.length; i++) {
                 var issue = currentIssues[i];
                 if (!issue.original) continue;
-                var paraIdx = issue.para_index;
+                var paraIdx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
                 if (paraIdx >= 0 && paraIdx < paragraphs.items.length) {
                     var paraText = (paragraphs.items[paraIdx].text || '').trim();
                     // If the selected text is inside or matches this paragraph
                     if (paraText && selText && paraText.includes(selText)) {
-                        // Find the first card that matches this para_index
+                        // Find the first card that matches this global index
                         for (var j = 0; j < currentIssues.length; j++) {
-                            if (currentIssues[j].para_index === paraIdx &&
+                            var jIdx = currentIssues[j].global_para_index !== undefined ? currentIssues[j].global_para_index : currentIssues[j].para_index;
+                            if (jIdx === paraIdx &&
                                 document.getElementById('issue-' + j)) {
                                 highlightActiveCard(j);
                                 return;
@@ -484,7 +517,7 @@ async function navigateToIssue(index) {
             var paragraphs = context.document.body.paragraphs;
             paragraphs.load('items');
             await context.sync();
-            var idx = issue.para_index;
+            var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
             if (idx < 0 || idx >= paragraphs.items.length) return;
             var para = paragraphs.items[idx];
             if (issue.original.length > 250) {
