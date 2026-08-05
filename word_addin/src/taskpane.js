@@ -111,31 +111,71 @@ function clearAll() {
 
 // ── Analyze ──────────────────────────────────────────────
 async function analyzeDocument() {
-    showLoader('Reading document paragraphs…');
-    setStatus('Reading document paragraphs…');
+    showLoader('Reading selected text…');
+    setStatus('Reading selected text…');
 
     try {
         await Word.run(async function(context) {
-            var body       = context.document.body;
-            var paragraphs = body.paragraphs;
+            // 1. Try reading the active selection first
+            var selection = context.document.getSelection();
+            var paragraphs = selection.paragraphs;
             paragraphs.load('items');
             await context.sync();
 
-            for (var i = 0; i < paragraphs.items.length; i++) {
-                paragraphs.items[i].load('text');
-            }
-            await context.sync();
+            var text = '';
+            var targetParagraphs = paragraphs;
 
-            var paraTexts = [];
-            for (var i = 0; i < paragraphs.items.length; i++) {
-                var pText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
-                paraTexts.push(pText);
+            if (paragraphs.items.length > 0) {
+                for (var i = 0; i < paragraphs.items.length; i++) {
+                    paragraphs.items[i].load('text');
+                }
+                await context.sync();
+
+                var paraTexts = [];
+                for (var i = 0; i < paragraphs.items.length; i++) {
+                    var pText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
+                    if (pText.trim().length > 0) {
+                        paraTexts.push(pText);
+                    }
+                }
+                text = paraTexts.join('\n');
             }
 
-            var text = paraTexts.join('\n');
+            // 2. Fall back to entire document if selection is empty/short (e.g. just a cursor blinking)
+            if (!text || text.trim().length < 5) {
+                showLoader('Reading full document…');
+                setStatus('Reading full document…');
+                
+                var body = context.document.body;
+                paragraphs = body.paragraphs;
+                paragraphs.load('items');
+                await context.sync();
+
+                for (var i = 0; i < paragraphs.items.length; i++) {
+                    paragraphs.items[i].load('text');
+                }
+                await context.sync();
+
+                paraTexts = [];
+                for (var i = 0; i < paragraphs.items.length; i++) {
+                    var pText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
+                    paraTexts.push(pText);
+                }
+                text = paraTexts.join('\n');
+                targetParagraphs = paragraphs;
+            }
+
             if (!text || text.trim().length === 0) {
                 hideLoader();
                 setStatus('Document is empty.');
+                return;
+            }
+
+            // 3. Enforce word count limit to prevent Vercel 10s timeout
+            var wordCount = text.split(/\s+/).filter(Boolean).length;
+            if (wordCount > 1500) {
+                hideLoader();
+                setStatus('Error: Text to analyze is too large (' + wordCount + ' words). Please highlight a smaller section (under 1,500 words) to analyze.');
                 return;
             }
 
@@ -166,7 +206,7 @@ async function analyzeDocument() {
             var btnAcceptAll = document.getElementById('btn-accept-all');
             if (issues.length > 0) {
                 if (btnAcceptAll) btnAcceptAll.disabled = false;
-                await highlightIssues(context, issues);
+                await highlightIssues(context, issues, targetParagraphs);
             } else {
                 setStatus('✅ No issues found — document is clean!');
             }
@@ -198,10 +238,8 @@ function updateSummaryBar(issues) {
 }
 
 // ── Highlight ────────────────────────────────────────────
-async function highlightIssues(context, issues) {
-    var body       = context.document.body;
-    var paragraphs = body.paragraphs;
-    paragraphs.load('items');
+async function highlightIssues(context, issues, targetParagraphs) {
+    targetParagraphs.load('items');
     await context.sync();
 
     for (var i = 0; i < issues.length; i++) {
@@ -209,10 +247,10 @@ async function highlightIssues(context, issues) {
         if (!issue.original || issue.original.trim() === '') continue;
 
         var idx = issue.para_index;
-        if (idx === undefined || idx < 0 || idx >= paragraphs.items.length) continue;
+        if (idx === undefined || idx < 0 || idx >= targetParagraphs.items.length) continue;
 
         try {
-            var para = paragraphs.items[idx];
+            var para = targetParagraphs.items[idx];
             if (issue.original.length > 250) {
                 para.font.highlightColor = 'Yellow';
             } else {
