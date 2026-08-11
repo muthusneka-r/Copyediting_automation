@@ -20,14 +20,14 @@
   <HighResolutionIconUrl DefaultValue="https://copyediting-automation.vercel.app/word_addin/assets/icon-80.png" />
   <SupportUrl DefaultValue="https://www.example.com/support" />
   <AppDomains>
-    <AppDomain>http://127.0.0.1:8000</AppDomain>
+    <AppDomain>https://copyediting-automation.vercel.app</AppDomain>
   </AppDomains>
   <!-- Hosts -->
   <Hosts>
     <Host Name="Document" />
   </Hosts>
   <DefaultSettings>
-    <SourceLocation DefaultValue="http://127.0.0.1:8000/src/taskpane.html" />
+    <SourceLocation DefaultValue="https://copyediting-automation.vercel.app/word_addin/src/taskpane.html" />
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
   <VersionOverrides 
@@ -74,7 +74,7 @@
         <bt:Image id="Icon.80x80" DefaultValue="https://copyediting-automation.vercel.app/word_addin/assets/icon-80.png"/>
       </bt:Images>
       <bt:Urls>
-        <bt:Url id="Taskpane.Url" DefaultValue="http://127.0.0.1:8000/src/taskpane.html" />
+        <bt:Url id="Taskpane.Url" DefaultValue="https://copyediting-automation.vercel.app/word_addin/src/taskpane.html" />
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="GroupLabel" DefaultValue="Journal Engine" />
