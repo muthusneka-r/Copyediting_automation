@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html>
+
 <head>
     <meta charset="UTF-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=Edge" />
@@ -7,8 +8,9 @@
     <script type="text/javascript" src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="taskpane.css?v=6" />
+    <link rel="stylesheet" href="taskpane.css?v=9" />
 </head>
+
 <body>
     <!-- ── Loading Overlay ───────────────────────────────── -->
     <div id="loading-overlay" style="display:none;">
@@ -21,10 +23,26 @@
     <!-- ── Header ─────────────────────────────────────────── -->
     <div id="header">
         <div class="header-logo">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <h1>Journal Engine</h1>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="white" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <h1>Copyediting Engine</h1>
         </div>
-        <p>SI Style Guide Copyeditor</p>
+        <p id="header-profile-subtitle">SI Style Guide Copyeditor</p>
+    </div>
+
+    <!-- ── Profile Bar ───────────────────────────────────── -->
+    <div id="profile-bar">
+        <span class="profile-label">Style Profile:</span>
+        <div class="profile-select-wrap">
+            <select id="profile-select" class="ms-Dropdown-select"
+                onchange="window.setProfile ? window.setProfile(this.value) : currentProfile = this.value; localStorage.setItem('selected_profile', this.value);">
+                <option value="sage_india.json" selected>📘 SI Journal</option>
+                <option value="jsd.json">📘 JSD Journal (SI Extended)</option>
+                <option value="unisc_risepoint.json">🎓 UniSC / Risepoint</option>
+            </select>
+        </div>
     </div>
 
     <!-- ── Language Toggle ────────────────────────────────── -->
@@ -33,6 +51,16 @@
         <div class="lang-toggle" id="lang-toggle">
             <button class="lang-btn active" id="btn-lang-uk" onclick="setLanguage('uk')">🇬🇧 British</button>
             <button class="lang-btn" id="btn-lang-us" onclick="setLanguage('us')">🇺🇸 American</button>
+            <button class="lang-btn" id="btn-lang-au" onclick="setLanguage('au')">🇦🇺 Australian</button>
+        </div>
+    </div>
+
+    <!-- ── API Key Input ────────────────────────────────── -->
+    <div id="api-key-bar">
+        <span class="api-label">Gemini API Key:</span>
+        <div class="api-input-wrap">
+            <input type="password" id="api-key-input" placeholder="Paste key for AI rules..."
+                onchange="saveApiKey(this.value)">
         </div>
     </div>
 
@@ -86,15 +114,23 @@
     <!-- ── Action Bar ─────────────────────────────────────── -->
     <div id="action-bar">
         <button id="btn-analyze" class="btn-primary">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="8" stroke="white" stroke-width="2"/><path d="M21 21l-4.35-4.35" stroke="white" stroke-width="2" stroke-linecap="round"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                <circle cx="11" cy="11" r="8" stroke="white" stroke-width="2" />
+                <path d="M21 21l-4.35-4.35" stroke="white" stroke-width="2" stroke-linecap="round" />
+            </svg>
             Analyze
         </button>
         <button id="btn-accept-all" class="btn-success" disabled>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M20 6L9 17l-5-5" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                <path d="M20 6L9 17l-5-5" stroke="white" stroke-width="2" stroke-linecap="round"
+                    stroke-linejoin="round" />
+            </svg>
             Accept All
         </button>
         <button id="btn-clear" class="btn-ghost" onclick="clearAll()">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
             Clear
         </button>
     </div>
@@ -113,10 +149,12 @@
         <!-- Initial empty state -->
         <div class="empty-state" id="initial-empty-state">
             <div class="empty-state-icon">📋</div>
-            <p>Open a document in Word, configure the checks above, then click <strong>Analyze</strong> to begin copyediting.</p>
+            <p>Open a document in Word, configure the checks above, then click <strong>Analyze</strong> to begin
+                copyediting.</p>
         </div>
     </div>
 
-    <script src="taskpane.js?v=6"></script>
+    <script src="taskpane.js?v=9"></script>
 </body>
+
 </html>

@@ -80,6 +80,52 @@ body {
     background: white;
     border-bottom: 1px solid #e4e7ed;
 }
+
+/* ── Profile Selector ─────────────────────────────────────── */
+#profile-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px 4px 14px;
+    background: white;
+}
+.profile-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #5a6272;
+    white-space: nowrap;
+}
+.profile-select-wrap {
+    flex-grow: 1;
+}
+#profile-select {
+    width: 100%;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    font-family: inherit;
+    color: #1a1d23;
+    background-color: #f0f2f5;
+    border: 1px solid #e4e7ed;
+    border-radius: 8px;
+    outline: none;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+#profile-select:focus {
+    border-color: #0078d4;
+    background-color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(0, 120, 212, 0.2);
+}
+
+/* ── Language Toggle ─────────────────────────────────────── */
+#lang-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 14px 4px 14px;
+    background: white;
+}
 .lang-label {
     font-size: 0.75rem;
     font-weight: 600;
@@ -90,30 +136,68 @@ body {
     display: flex;
     background: #f0f2f5;
     border-radius: 8px;
-    padding: 3px;
-    gap: 3px;
+    padding: 2px;
+    flex-grow: 1;
 }
 .lang-btn {
+    flex: 1;
     border: none;
     background: transparent;
-    padding: 5px 12px;
-    border-radius: 6px;
+    padding: 5px 2px;
     font-size: 0.75rem;
     font-weight: 600;
-    cursor: pointer;
     color: #5a6272;
-    transition: all 0.18s ease;
-    font-family: inherit;
-    white-space: nowrap;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
 }
 .lang-btn.active {
     background: white;
     color: #0078d4;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.12);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
 }
 .lang-btn:hover:not(.active) {
-    background: rgba(255,255,255,0.6);
+    background: rgba(0, 0, 0, 0.05);
+}
+
+/* ── API Key Input ───────────────────────────────────────── */
+#api-key-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 14px 12px 14px;
+    background: white;
+    border-bottom: 1px solid #e4e7ed;
+}
+.api-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #5a6272;
+    white-space: nowrap;
+}
+.api-input-wrap {
+    flex-grow: 1;
+}
+#api-key-input {
+    width: 100%;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    font-family: inherit;
     color: #1a1d23;
+    background-color: #f0f2f5;
+    border: 1px solid #e4e7ed;
+    border-radius: 8px;
+    outline: none;
+    transition: all 0.15s ease;
+}
+#api-key-input:focus {
+    border-color: #0078d4;
+    background-color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(0, 120, 212, 0.2);
 }
 
 /* ── Check Panel ─────────────────────────────────────────── */
@@ -308,6 +392,31 @@ body {
 }
 .badge-error { background: #fde8ea; color: #c0272d; }
 .badge-warning { background: #fff3cd; color: #856404; }
+
+/* ── Author Query card styles ───────────────────────────── */
+.issue-card.severity-query {
+    border-left-color: #1d6fa5;
+    background: linear-gradient(135deg, #f0f7ff 0%, #e8f2fb 100%);
+}
+.badge-query {
+    background: #dbeeff;
+    color: #1d6fa5;
+}
+.badge-aq {
+    background: #1d6fa5;
+    color: #fff;
+    font-size: 0.6rem;
+    padding: 2px 6px;
+    border-radius: 10px;
+    font-weight: 800;
+}
+.aq-msg {
+    font-style: italic;
+    color: #1d4f76;
+    border-left: 3px solid #1d6fa5;
+    padding-left: 8px;
+    margin-top: 4px;
+}
 
 .issue-msg {
     font-size: 0.82rem;

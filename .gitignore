@@ -37,3 +37,12 @@ Thumbs.db
 workspace_tmp/
 audit_logs/
 Certs/
+.env
+.env.*
+reference materials/
+Copy_editing-to refer/
+output_reference/
+project_report.txt
+*.docx
+*.pdf
+

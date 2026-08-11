@@ -1,6 +1,7 @@
 import json
 import re
 import uuid
+import os
 from typing import List, Dict, Any, Callable, Optional, Tuple
 from pydantic import BaseModel, Field
 from journal_engine.dom import DocumentDOM, Paragraph
@@ -93,9 +94,26 @@ class RuleEngine:
         try:
             with open(path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                return [RuleConfig(**r) for r in data.get("rules", [])]
+                
+            rules = []
+            
+            # Support inheritance (e.g., JSD inheriting from SI)
+            if "extends" in data:
+                base_path = os.path.join(os.path.dirname(path), data["extends"])
+                rules.extend(self._load_rules(base_path))
+                
+            # Override or add new rules
+            new_rules = [RuleConfig(**r) for r in data.get("rules", [])]
+            
+            # Merge rules: if new rule has same rule_id as base, replace it; else append
+            base_rule_dict = {r.rule_id: r for r in rules}
+            for new_rule in new_rules:
+                base_rule_dict[new_rule.rule_id] = new_rule
+                
+            return list(base_rule_dict.values())
+            
         except Exception as e:
-            print(f"Failed to load rules: {e}")
+            print(f"Failed to load rules from {path}: {e}")
             return []
 
     def _load_config_meta(self, path: str) -> Dict[str, Any]:

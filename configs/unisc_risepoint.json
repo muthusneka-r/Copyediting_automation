@@ -1,0 +1,313 @@
+{
+  "abstract_min_words": 100,
+  "abstract_max_words": 200,
+  "back_matter_declarations": [],
+  "rules": [
+    {
+      "rule_id": "SPACING_MULTIPLE",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Removes multiple spaces between words.",
+      "pattern": " {2,}",
+      "replacement": " "
+    },
+    {
+      "rule_id": "PUNC_002",
+      "category": "Punctuation",
+      "severity": "Error",
+      "auto_fix": true,
+      "description": "Ensure single space after a period.",
+      "pattern": "\\.  +",
+      "replacement": ". "
+    },
+    {
+      "rule_id": "EG_IE_COMMA",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Comma always follows e.g. or i.e. (UniSC §4.4).",
+      "pattern": "\\b(e\\.g\\.|i\\.e\\.)(?!\\s*,)",
+      "replacement": "\\g<1>,"
+    },
+    {
+      "rule_id": "CONTRACTION_PERIODS",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Contractions (Dr, Mr, Ltd, St) should not have full points (UniSC §4.4).",
+      "pattern": "\\b(Dr|Mr|Mrs|Ms|Ltd|St)\\.\\s",
+      "replacement": "\\g<1> "
+    },
+    {
+      "rule_id": "ELLIPSIS_UNICODE",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use Unicode ellipsis character (…) instead of three dots (...).",
+      "pattern": "\\.{3}",
+      "replacement": "…"
+    },
+    {
+      "rule_id": "DATA_PLURAL",
+      "category": "Grammar",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "'Data' is plural; use 'data are', not 'data is'.",
+      "pattern": "\\bdata\\s+is\\b",
+      "replacement": "data are"
+    },
+    {
+      "rule_id": "DATA_PLURAL_PAST",
+      "category": "Grammar",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "'Data' is plural; use 'data were', not 'data was'.",
+      "pattern": "\\bdata\\s+was\\b",
+      "replacement": "data were"
+    },
+    {
+      "rule_id": "DECADES_APOSTROPHE",
+      "category": "Dates",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not use an apostrophe in decades (e.g., 1980s, not 1980's). UniSC §4.9.",
+      "pattern": "\\b(19|20)(\\d{2})['\u2019]s\\b",
+      "replacement": "\\g<1>\\g<2>s"
+    },
+    {
+      "rule_id": "PERCENT_001",
+      "category": "Symbols",
+      "severity": "Error",
+      "auto_fix": true,
+      "description": "Use '%' symbol instead of 'per cent' or 'percent'. UniSC §4.7 – use numerals with per cent.",
+      "pattern": "(?i)\\b(per cent|percent)\\b",
+      "replacement": "%"
+    },
+    {
+      "rule_id": "UNIT_SPACING",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Numerals and units should be separated by a space (e.g., 100 km). UniSC §4.4.",
+      "pattern": "\\b(\\d+)(km|kg|cm|mm|mg|Hz|ml|min|°C|kW|kPa|MPa|m)\\b",
+      "replacement": "\\g<1> \\g<2>"
+    },
+    {
+      "rule_id": "UNITS_REPEATED",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Units should not be repeated in ranges (e.g., 10–15 mg, not 10 mg–15 mg).",
+      "pattern": "(\\d+)\\s*(mg|cm|kg|km|Hz|ml|kW)\\s*(?:-|–|to)\\s*(\\d+)\\s*\\2",
+      "replacement": "\\g<1>–\\g<3> \\g<2>"
+    },
+    {
+      "rule_id": "BIASED_CHAIRMAN",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Avoid biased language: use 'chair' or 'chairperson' instead of 'chairman'.",
+      "pattern": "\\bchairman\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "BIASED_PRONOUNS_HE_SHE",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Avoid biased pronouns: use 'they' instead of 'he/she'.",
+      "pattern": "\\b(he/she|s/he)\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "BIASED_PRONOUNS_HIS_HER",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Avoid biased pronouns: use 'their' instead of 'his/her'.",
+      "pattern": "\\bhis/her\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "UK_US_APPENDICES",
+      "category": "Spelling",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use 'appendices' instead of 'appendixes' (Macquarie/UniSC).",
+      "pattern": "(?i)\\bappendixes\\b",
+      "replacement": "appendices"
+    },
+    {
+      "rule_id": "COMPOUND_ADJ_HYPHEN",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Compound adjectives before a noun should be hyphenated (e.g., 'well-known', 'high-quality'). Manual review required. UniSC §6.5.",
+      "pattern": "\\b(well|high|low|long|short|large|small|full|cross|self|non|pre|post)\\s+(\\w+)\\s+(\\w+)",
+      "replacement": ""
+    },
+    {
+      "rule_id": "FIG_CITATION_FORMAT",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Cite figures as 'Figure N', not abbreviated 'fig. N' or 'Fig. N'.",
+      "pattern": "\\bfig\\.?\\s*(\\d+)",
+      "replacement": "Figure \\1"
+    },
+    {
+      "rule_id": "TABLE_CITATION_FORMAT",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Cite tables as 'Table N', not abbreviated 'tab. N' or 'Tab. N'.",
+      "pattern": "\\btab\\.?\\s*(\\d+)",
+      "replacement": "Table \\1"
+    },
+    {
+      "rule_id": "EM_DASH_TO_EN_DASH",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a spaced en dash ( – ) not an em dash (—) for parenthetical dashes. UniSC §6.6.",
+      "pattern": "\\s*—\\s*",
+      "replacement": " – "
+    },
+    {
+      "rule_id": "HYPHEN_RANGE_EN_DASH",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use an en dash in number/date spans, not a hyphen: '1–5' not '1 - 5'. UniSC §6.6.",
+      "pattern": "(\\d)\\s+-\\s+(\\d)",
+      "replacement": "\\g<1>–\\g<2>"
+    },
+    {
+      "rule_id": "SOLIDUS_YEAR_SPAN",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not use a solidus in year spans: '1997–98' not '1997/98'. UniSC §6.9.",
+      "pattern": "(\\d{4})/(\\d{2})\\b",
+      "replacement": "\\g<1>–\\g<2>"
+    },
+    {
+      "rule_id": "FIGURE_NO_PERIOD",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not place a period after a figure or table number label: 'Figure 6.2' not 'Figure 6.2.' UniSC §4.15.",
+      "pattern": "\\b(Figure|Table)\\s+(\\d+(?:\\.\\d+)?)\\.(?!\\d)",
+      "replacement": "\\g<1> \\g<2>"
+    },
+    {
+      "rule_id": "DECIMAL_LEADING_ZERO",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Decimal values must be preceded by a zero: '0.5' not '.5'. UniSC §4.7.",
+      "pattern": "(?<![\\d])\\.(\\d)",
+      "replacement": "0.\\g<1>"
+    },
+    {
+      "rule_id": "HYPHEN_ADVERB_LY",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not hyphenate -ly adverbs: 'highly regarded' not 'highly-regarded'. UniSC §6.5.",
+      "pattern": "\\b(\\w+ly)-(\\w+)",
+      "replacement": "\\g<1> \\g<2>"
+    },
+    {
+      "rule_id": "WEEK_CAPS",
+      "category": "UniSC Naming",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Capitalise 'Week' when referring to a course week by number: 'Week 4' not 'week 4'. UniSC §1.",
+      "pattern": "\\bweek\\s+(\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\b",
+      "replacement": "Week \\g<1>"
+    },
+    {
+      "rule_id": "MODULE_CAPS",
+      "category": "UniSC Naming",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Capitalise 'Module' when referring to a numbered module: 'Module 6' not 'module 6'. UniSC §1.",
+      "pattern": "\\bmodule\\s+(\\d+)\\b",
+      "replacement": "Module \\g<1>"
+    },
+    {
+      "rule_id": "ETC_IN_TEXT",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Avoid 'etc.' in running text outside parentheses; use 'and so on' instead. UniSC §4.4.",
+      "pattern": "(?<!\\()\\betc\\.(?!\\))",
+      "replacement": ""
+    },
+    {
+      "rule_id": "CIRCA_ABBREV",
+      "category": "Spelling",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Abbreviate circa as 'c.' not 'ca' or 'ca.'. UniSC §4.4.",
+      "pattern": "\\bca\\.?\\s+(?=\\d)",
+      "replacement": "c. "
+    },
+    {
+      "rule_id": "DEGREE_SYMBOL_SPACE",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Insert a space between numeral and degree symbol: '32 °C' not '32°C'. UniSC §4.4.",
+      "pattern": "(\\d)(°C|°F|°K)",
+      "replacement": "\\g<1> \\g<2>"
+    },
+    {
+      "rule_id": "SOURCE_LINE_FORMAT",
+      "category": "Source Lines",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Source lines must use narrative citation style (e.g., 'Source: Author (Year, p. XX).') and end with a full stop. UniSC §5.2.",
+      "pattern": "^Source:\\s*(?!.*\\.$)",
+      "replacement": ""
+    },
+    {
+      "rule_id": "SOURCE_LINE_USC_COPYRIGHT",
+      "category": "Source Lines",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "UniSC-created content source lines must include the copyright symbol: 'Source: © University of the Sunshine Coast (YYYY).'. UniSC §5.2.",
+      "pattern": "^Source:(?!.*[©\\u00a9\\xA9]).*University of the Sunshine Coast",
+      "replacement": ""
+    },
+    {
+      "rule_id": "SERIAL_COMMA_UNISC",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "UniSC omits the serial (Oxford) comma before 'and' in a list of three items — unless a series element itself contains a conjunction. Review this comma usage. UniSC §6.1.",
+      "pattern": "(\\w+),\\s+(\\w+),\\s+and\\s+(\\w+)",
+      "replacement": ""
+    },
+    {
+      "rule_id": "LIVE_SESSION_CAPS",
+      "category": "UniSC Naming",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use 'Live sessions' (not 'online classes' or 'webinars') for synchronous online sessions. UniSC §1.",
+      "pattern": "(?i)\\b(online classes|webinars|online sessions)\\b",
+      "replacement": "live sessions"
+    },
+    {
+      "rule_id": "POINTS_NOT_MARKS",
+      "category": "UniSC Naming",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Use 'Points' not 'marks' or '%' in assessment/task briefs. UniSC §1.",
+      "pattern": "(?i)\\b(\\d+)\\s+marks?\\b",
+      "replacement": ""
+    }
+  ]
+}

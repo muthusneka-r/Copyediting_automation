@@ -1,21 +1,46 @@
 import docx
-from typing import Optional, List
+from typing import Optional, List, Tuple
 from journal_engine.dom import DocumentDOM, Paragraph, Run
 
 
-def _build_runs(p) -> List[Run]:
-    """Convert python-docx paragraph runs into our Run models."""
+def _parse_paragraph_revisions(p) -> Tuple[str, List[Run]]:
+    """
+    Parse paragraph to get the current/effective text and runs.
+    Specifically:
+    - Includes normal runs (<w:r>).
+    - Includes inserted runs (<w:ins>/<w:r>).
+    - Ignores deleted runs (<w:del>).
+    """
     runs = []
-    for r in p.runs:
-        if r.text:
-            runs.append(Run(
-                text=r.text,
-                is_bold=r.bold or False,
-                is_italic=r.italic or False,
-                is_superscript=r.font.superscript or False,
-                is_subscript=r.font.subscript or False
-            ))
-    return runs
+    text_parts = []
+    
+    def _traverse(element):
+        tag = element.tag.split('}')[-1]
+        if tag == 'del':
+            # Skip deleted text entirely
+            return
+            
+        if tag == 'r':
+            from docx.text.run import Run as DocxRun
+            r_obj = DocxRun(element, p)
+            if r_obj.text:
+                runs.append(Run(
+                    text=r_obj.text,
+                    is_bold=r_obj.bold or False,
+                    is_italic=r_obj.italic or False,
+                    is_superscript=r_obj.font.superscript or False,
+                    is_subscript=r_obj.font.subscript or False
+                ))
+                text_parts.append(r_obj.text)
+            return
+
+        for child in element:
+            _traverse(child)
+
+    _traverse(p._element)
+    
+    effective_text = "".join(text_parts)
+    return effective_text, runs
 
 
 class DocxParser:
@@ -42,12 +67,12 @@ class DocxParser:
         # We iterate the raw XML child order so that we get the exact
         # python-docx paragraph index needed for save_corrected_document.
         for p_idx, p in enumerate(self.doc.paragraphs):
-            runs = _build_runs(p)
+            text, runs = _parse_paragraph_revisions(p)
 
             para = Paragraph(
                 id=f"p_{uid}",
                 style_name=p.style.name,
-                text=p.text,
+                text=text,
                 runs=runs,
                 source="body",
                 docx_para_index=p_idx          # exact index for save
@@ -60,17 +85,17 @@ class DocxParser:
             for row_idx, row in enumerate(table.rows):
                 for col_idx, cell in enumerate(row.cells):
                     for cp_idx, cp in enumerate(cell.paragraphs):
-                        if not cp.text.strip():
+                        text, runs = _parse_paragraph_revisions(cp)
+                        if not text.strip():
                             continue  # truly empty table cells are safe to skip
 
-                        runs = _build_runs(cp)
                         pid = f"p_{uid}"
                         source_tag = f"table:{tbl_idx}:r{row_idx}c{col_idx}"
 
                         para = Paragraph(
                             id=pid,
                             style_name=cp.style.name,
-                            text=cp.text,
+                            text=text,
                             runs=runs,
                             source=source_tag,
                             docx_para_index=None   # table cells tracked separately

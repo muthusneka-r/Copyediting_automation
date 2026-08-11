@@ -1,0 +1,18 @@
+{
+  "publisher": "JSD Journal",
+  "version": "1.0",
+  "extends": "sage_india.json",
+  "abstract_min_words": 100,
+  "abstract_max_words": 150,
+  "checkers": [
+    "front_matter",
+    "back_matter",
+    "headings",
+    "tables_figures",
+    "consistency",
+    "accessibility",
+    "references",
+    "copy_editing",
+    "jsd_tagging"
+  ]
+}

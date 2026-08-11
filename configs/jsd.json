@@ -1,0 +1,34 @@
+{
+  "publisher": "JSD Journal",
+  "version": "1.0",
+  "extends": "sage_india.json",
+  "rules": [
+    {
+      "rule_id": "JSD_NUMBER_SPELLING_1_9",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Spell out numbers from one to nine, 10 and above to remain in figures.",
+      "pattern": "\\b([1-9])\\b(?!\\s*(?:%|percent|per cent|mg|cm|kg|km|Hz|m|s|min|hour|hours|days|years|year|old))",
+      "replacement": ""
+    },
+    {
+      "rule_id": "JSD_SINGLE_QUOTES",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use single quotes throughout. Double quotes should only be used within double quotes.",
+      "pattern": "(?<=[\\s(\\[{,;])\"([^\"]+)\"(?=[\\s.,;:!?)}\\]])",
+      "replacement": "'\\1'"
+    },
+    {
+      "rule_id": "JSD_BLOCK_QUOTE_WARNING",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Quotations of 45 words or more should be separated from the text and set as block quote. (Manual check)",
+      "pattern": "'([^']{250,})'",
+      "replacement": ""
+    }
+  ]
+}

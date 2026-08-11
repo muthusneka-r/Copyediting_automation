@@ -40,13 +40,14 @@ class TestEditorialWorkflow(unittest.TestCase):
         self.assertIn("front_matter", registered)
         self.assertIn("headings", registered)
         self.assertIn("tables_figures", registered)
+        self.assertIn("copy_editing", registered)
 
     def test_orchestrator(self):
         profile = {
             "publisher": "Test Publisher",
             "abstract_min_words": 50,
             "abstract_max_words": 100,
-            "checkers": ["front_matter", "tables_figures"]
+            "checkers": ["front_matter", "tables_figures", "copy_editing"]
         }
         orchestrator = EditorialOrchestrator(profile)
         issues, queries, notes, score = orchestrator.run_pipeline(self.dom)

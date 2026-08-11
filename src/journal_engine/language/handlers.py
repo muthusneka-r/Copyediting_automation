@@ -103,11 +103,11 @@ class SpellingHandler(BaseHandler):
         self.protected_words: Set[str] = set(w.lower() for w in protected_words)
 
         # Explicit word mappings from spelling.json
-        src_key = "us_to_uk" if self.target_language == "uk" else "uk_to_us"
+        src_key = "us_to_uk" if self.target_language in ("uk", "au") else "uk_to_us"
         self.mappings: Dict[str, str] = self.config.get(src_key, {})
 
         # Vocabulary mappings from vocabulary_rules.json (dialect differences)
-        voc_key = "us_to_uk" if self.target_language == "uk" else "uk_to_us"
+        voc_key = "us_to_uk" if self.target_language in ("uk", "au") else "uk_to_us"
         self.vocabulary: Dict[str, str] = (vocabulary_config or {}).get(voc_key, {})
 
         # Precompile one pattern per word for performance
@@ -327,7 +327,12 @@ class GeneralSpellChecker(BaseHandler):
 class GrammarHandler(BaseHandler):
     def __init__(self, target_language: str, config: Dict[str, Any]):
         super().__init__(target_language, config)
-        lang_code = "en-GB" if self.target_language == "uk" else "en-US"
+        if self.target_language == "au":
+            lang_code = "en-AU"
+        elif self.target_language == "uk":
+            lang_code = "en-GB"
+        else:
+            lang_code = "en-US"
         try:
             import language_tool_python
             self.tool = language_tool_python.LanguageTool(lang_code)

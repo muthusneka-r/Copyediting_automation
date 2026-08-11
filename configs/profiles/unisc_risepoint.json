@@ -1,0 +1,13 @@
+{
+  "publisher": "UniSC Risepoint",
+  "version": "1.0",
+  "abstract_min_words": 100,
+  "abstract_max_words": 200,
+  "back_matter_declarations": [],
+  "checkers": [
+    "copy_editing",
+    "headings",
+    "tables_figures",
+    "accessibility"
+  ]
+}

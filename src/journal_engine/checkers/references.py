@@ -13,6 +13,11 @@ class ReferencesChecker(Checker):
         # Build full body text to check citations
         body_text = " ".join([p.text for p in dom.raw_paragraphs])
         
+        # Determine if we are doing APA 7 (JSD profile requires this)
+        # We can just apply it as a general check or check the profile name
+        # We'll just apply some general best practices and specific APA 7 rules
+        is_jsd = profile.get("publisher") == "JSD Journal"
+        
         for idx, ref in enumerate(references):
             words = ref.split()
             if words:
@@ -30,6 +35,23 @@ class ReferencesChecker(Checker):
                             rule_id="UNCITED_REFERENCE",
                             description="Verifies that all bibliographic items have corresponding text citations.",
                             reason="Academic publishing standards require all items in the reference list to be cited in the text."
+                        )
+                    ))
+                    
+                # APA 7 check: Use ampersand '&' instead of 'and' for multiple authors in reference list
+                if is_jsd and " and " in ref:
+                    issues.append(Issue(
+                        rule_id="APA7_AMPERSAND",
+                        category="References",
+                        severity="Warning",
+                        message=f"APA 7 style requires using an ampersand (&) instead of 'and' in the reference list.",
+                        original="and",
+                        corrected="&",
+                        para_index=idx,
+                        rule_explanation=RuleExplanation(
+                            rule_id="APA7_AMPERSAND",
+                            description="Checks for APA 7 compliant author separation.",
+                            reason="APA 7 requires '&' between the last two authors in the reference list."
                         )
                     ))
                     

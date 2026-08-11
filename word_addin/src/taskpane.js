@@ -1,11 +1,56 @@
 // ═══════════════════════════════════════════════════════
-//  Journal Engine Task Pane – taskpane.js  v6
+//  Journal Engine Task Pane – taskpane.js  v7
 // ═══════════════════════════════════════════════════════
 
 let currentIssues  = [];
 let currentLanguage = 'uk';   // 'uk' | 'us'
+let currentProfile  = 'sage_india'; // 'sage_india' | 'unisc_risepoint'
+let geminiApiKey    = '';     // Custom client Gemini API key
 let activeCardIndex = -1;     // Which card is currently highlighted
 let API_BASE = 'http://127.0.0.1:8000';  // overridden by config.json on init
+
+function normalizeText(txt) {
+    return (txt || '').replace(/[\r\n\s]+/g, ' ').trim();
+}
+
+function escapeRegExp(string) {
+    return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Given the raw OOXML string of a single paragraph, returns the effective
+ * (post-Track-Changes) text by:
+ *   - Keeping text inside <w:r> (normal runs) and <w:ins> (insertions)
+ *   - Dropping all text inside <w:del> (deleted runs)
+ * Falls back to the raw 'fallback' string if parsing fails.
+ */
+function _effectiveParaText(ooxml, fallback) {
+    try {
+        var parser = new DOMParser();
+        var xmlDoc = parser.parseFromString(ooxml, 'application/xml');
+        var parseErr = xmlDoc.querySelector('parsererror');
+        if (parseErr) return fallback || '';
+
+        // Remove all w:del subtrees before collecting text
+        var W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+        var delNodes = xmlDoc.getElementsByTagNameNS(W, 'del');
+        // Convert to array first — live NodeList shrinks as we remove
+        var delArr = Array.prototype.slice.call(delNodes);
+        for (var d = 0; d < delArr.length; d++) {
+            if (delArr[d].parentNode) delArr[d].parentNode.removeChild(delArr[d]);
+        }
+
+        // Collect text from all <w:t> nodes that remain
+        var tNodes = xmlDoc.getElementsByTagNameNS(W, 't');
+        var parts = [];
+        for (var t = 0; t < tNodes.length; t++) {
+            parts.push(tNodes[t].textContent || '');
+        }
+        return parts.join('');
+    } catch (e) {
+        return fallback || '';
+    }
+}
 
 // ── Load config.json then initialise Office ───────────────
 fetch('../config.json')
@@ -33,8 +78,28 @@ Office.onReady(function(info) {
     // Wire up language toggle
     var btnUK = document.getElementById('btn-lang-uk');
     var btnUS = document.getElementById('btn-lang-us');
+    var btnAU = document.getElementById('btn-lang-au');
     if (btnUK) btnUK.addEventListener('click', function() { setLanguage('uk'); });
     if (btnUS) btnUS.addEventListener('click', function() { setLanguage('us'); });
+    if (btnAU) btnAU.addEventListener('click', function() { setLanguage('au'); });
+
+    // Load persisted profile, language and API key
+    try {
+        var savedProfile = localStorage.getItem('selected_profile');
+        if (savedProfile) {
+            setProfile(savedProfile);
+        }
+        var savedLanguage = localStorage.getItem('selected_language');
+        if (savedLanguage) {
+            setLanguage(savedLanguage);
+        }
+        var savedApiKey = localStorage.getItem('gemini_api_key');
+        if (savedApiKey) {
+            geminiApiKey = savedApiKey;
+            var keyInput = document.getElementById('api-key-input');
+            if (keyInput) keyInput.value = savedApiKey;
+        }
+    } catch(e) {}
 
     // Wire up all filter checkboxes via IDs
     var filterIds = [
@@ -87,9 +152,42 @@ function setLanguage(lang) {
     currentLanguage = lang;
     var btnUK = document.getElementById('btn-lang-uk');
     var btnUS = document.getElementById('btn-lang-us');
+    var btnAU = document.getElementById('btn-lang-au');
     if (btnUK) btnUK.classList.toggle('active', lang === 'uk');
     if (btnUS) btnUS.classList.toggle('active', lang === 'us');
+    if (btnAU) btnAU.classList.toggle('active', lang === 'au');
+    try {
+        localStorage.setItem('selected_language', lang);
+    } catch(e) {}
     if (currentIssues.length > 0) analyzeDocument();
+}
+
+function setProfile(profile) {
+    currentProfile = profile;
+    var subtitle = document.getElementById('header-profile-subtitle');
+    if (subtitle) {
+        var subtitleMap = {
+            'sage_india.json':      'SI Style Guide Copyeditor',
+            'jsd.json':             'JSD Journal Copyeditor (SI Extended)',
+            'unisc_risepoint.json': 'UniSC / Risepoint Copyeditor'
+        };
+        subtitle.textContent = subtitleMap[profile] || 'SI Style Guide Copyeditor';
+    }
+    var select = document.getElementById('profile-select');
+    if (select && select.value !== profile) {
+        select.value = profile;
+    }
+    try {
+        localStorage.setItem('selected_profile', profile);
+    } catch(e) {}
+    if (currentIssues.length > 0) analyzeDocument();
+}
+
+function saveApiKey(val) {
+    geminiApiKey = val;
+    try {
+        localStorage.setItem('gemini_api_key', val);
+    } catch(e) {}
 }
 
 // ── Clear ────────────────────────────────────────────────
@@ -107,6 +205,17 @@ function clearAll() {
     var btnAcceptAll = document.getElementById('btn-accept-all');
     if (btnAcceptAll) btnAcceptAll.disabled = true;
     setStatus('Configure checks above, then click Analyze.');
+
+    // Clear highlights from the document
+    Word.run(async function(context) {
+        var paragraphs = context.document.body.paragraphs;
+        paragraphs.load('items');
+        await context.sync();
+        for (var i = 0; i < paragraphs.items.length; i++) {
+            paragraphs.items[i].font.highlightColor = null;
+        }
+        await context.sync();
+    }).catch(console.error);
 }
 
 // ── Analyze ──────────────────────────────────────────────
@@ -130,8 +239,10 @@ async function analyzeDocument() {
             var globalIndices = [];
 
             if (paragraphs.items.length > 0) {
+                // Load both .text (for index mapping) and .ooxml (for clean TC text)
                 for (var i = 0; i < paragraphs.items.length; i++) {
                     paragraphs.items[i].load('text');
+                    paragraphs.items[i].load('ooxml');
                 }
                 for (var i = 0; i < bodyParagraphs.items.length; i++) {
                     bodyParagraphs.items[i].load('text');
@@ -142,29 +253,34 @@ async function analyzeDocument() {
                 var lastFoundGlobalIdx = 0;
                 var paraTexts = [];
                 for (var i = 0; i < paragraphs.items.length; i++) {
-                    var pText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
-                    if (pText.trim().length > 0) {
-                        paraTexts.push(pText);
-                    }
-                    
-                    var foundIdx = -1;
-                    // Match paragraph text sequentially to find correct index (handles duplicate text correctly)
-                    for (var j = lastFoundGlobalIdx; j < bodyParagraphs.items.length; j++) {
-                        if (bodyParagraphs.items[j].text === paragraphs.items[i].text) {
-                            foundIdx = j;
-                            lastFoundGlobalIdx = j + 1;
-                            break;
-                        }
-                    }
-                    if (foundIdx === -1) {
-                        for (var j = 0; j < bodyParagraphs.items.length; j++) {
-                            if (bodyParagraphs.items[j].text === paragraphs.items[i].text) {
+                    // Use raw .text for index matching (navigation)
+                    var rawText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
+                    // Use OOXML-cleaned text for analysis (excludes deleted runs)
+                    var cleanText = _effectiveParaText(paragraphs.items[i].ooxml, rawText);
+                    cleanText = cleanText.replace(/\r/g, '').replace(/\n/g, '');
+
+                    if (cleanText.trim().length > 0) {
+                        paraTexts.push(cleanText);
+
+                        var foundIdx = -1;
+                        // Match using raw text so we locate the actual paragraph position
+                        for (var j = lastFoundGlobalIdx; j < bodyParagraphs.items.length; j++) {
+                            if (normalizeText(bodyParagraphs.items[j].text) === normalizeText(rawText)) {
                                 foundIdx = j;
+                                lastFoundGlobalIdx = j + 1;
                                 break;
                             }
                         }
+                        if (foundIdx === -1) {
+                            for (var j = 0; j < bodyParagraphs.items.length; j++) {
+                                if (normalizeText(bodyParagraphs.items[j].text) === normalizeText(rawText)) {
+                                    foundIdx = j;
+                                    break;
+                                }
+                            }
+                        }
+                        globalIndices.push(foundIdx !== -1 ? foundIdx : i);
                     }
-                    globalIndices.push(foundIdx !== -1 ? foundIdx : i);
                 }
                 text = paraTexts.join('\n');
             }
@@ -173,15 +289,25 @@ async function analyzeDocument() {
             if (!text || text.trim().length < 5) {
                 showLoader('Reading full document…');
                 setStatus('Reading full document…');
-                
+
                 paragraphs = bodyParagraphs;
-                
+
+                // Load ooxml for clean TC-aware text
+                for (var i = 0; i < paragraphs.items.length; i++) {
+                    paragraphs.items[i].load('ooxml');
+                }
+                await context.sync();
+
                 paraTexts = [];
                 globalIndices = [];
                 for (var i = 0; i < paragraphs.items.length; i++) {
-                    var pText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
-                    paraTexts.push(pText);
-                    globalIndices.push(i);
+                    var rawText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
+                    var cleanText = _effectiveParaText(paragraphs.items[i].ooxml, rawText);
+                    cleanText = cleanText.replace(/\r/g, '').replace(/\n/g, '');
+                    if (cleanText.trim().length > 0) {
+                        paraTexts.push(cleanText);
+                        globalIndices.push(i);
+                    }
                 }
                 text = paraTexts.join('\n');
                 targetParagraphs = paragraphs;
@@ -201,16 +327,25 @@ async function analyzeDocument() {
                 return;
             }
 
-            showLoader('Analyzing with SI Style Guide rules…');
-            setStatus('Analyzing with SI Style Guide rules…');
+            var profileLabelMap = {
+                'sage_india.json':      'SI Style Guide rules…',
+                'jsd.json':             'JSD Journal rules…',
+                'unisc_risepoint.json': 'UniSC / Risepoint rules…'
+            };
+            var profileLabel = profileLabelMap[currentProfile] || 'SI Style Guide rules…';
+            showLoader('Analyzing with ' + profileLabel);
+            setStatus('Analyzing with ' + profileLabel);
 
+            // currentProfile already contains the .json extension (e.g. 'jsd.json')
+            var configName = currentProfile.endsWith('.json') ? currentProfile : currentProfile + '.json';
             var response = await fetch(API_BASE + '/analyze', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     text: text,
                     target_language: currentLanguage,
-                    config: 'sage_india.json'
+                    config: configName,
+                    gemini_api_key: geminiApiKey || ''
                 })
             });
 
@@ -323,7 +458,11 @@ function renderIssues() {
     var manualCount   = 0;
 
     currentIssues.forEach(function(issue, index) {
-        if (!issue.original) return;
+        // ── Author Query: rendered as distinct AQ cards ────────────────────
+        var isAuthorQuery = (issue.rule_id === 'AUTHOR_QUERY');
+
+        // For regular issues, skip if no original text
+        if (!isAuthorQuery && !issue.original) return;
 
         var cat = (issue.category || '').toLowerCase();
 
@@ -338,19 +477,56 @@ function renderIssues() {
         var isWording     = cat.includes('word') || cat.includes('ai');
         var isOther       = !isSpelling && !isGrammar && !isPunct && !isNumbers && !isSymbols && !isStructure && !isReferences && !isWording;
 
-        var show = false;
-        if (isSpelling   && fSpelling)    show = true;
-        if (isGrammar    && fGrammar)     show = true;
-        if (isPunct      && fPunctuation) show = true;
-        if (isNumbers    && fNumbers)     show = true;
-        if (isSymbols    && fSymbols)     show = true;
-        if (isStructure  && fStructure)   show = true;
-        if (isReferences && fReferences)  show = true;
-        if (isWording    && fWording)     show = true;
-        if (isOther      && fWording)     show = true;  // default uncategorised to Wording
+        // Author queries always show
+        var show = isAuthorQuery;
+        if (!show) {
+            if (isSpelling   && fSpelling)    show = true;
+            if (isGrammar    && fGrammar)     show = true;
+            if (isPunct      && fPunctuation) show = true;
+            if (isNumbers    && fNumbers)     show = true;
+            if (isSymbols    && fSymbols)     show = true;
+            if (isStructure  && fStructure)   show = true;
+            if (isReferences && fReferences)  show = true;
+            if (isWording    && fWording)     show = true;
+            if (isOther      && fWording)     show = true;  // default uncategorised to Wording
+        }
 
         if (!show) return;
         visibleCount++;
+
+        var card = document.createElement('div');
+        card.id = 'issue-' + index;
+
+        // ── Author Query card ──────────────────────────────────────────────
+        if (isAuthorQuery) {
+            card.className = 'issue-card severity-query';
+            card.title = 'Author Query — for communication with the author only';
+            card.innerHTML =
+                '<div class="issue-header">' +
+                    '<span class="issue-rule" style="color:#1d6fa5;">❓ Author Query</span>' +
+                    '<div class="issue-badges">' +
+                        '<span class="badge badge-query">' + escHtml(issue.category) + '</span>' +
+                        '<span class="badge badge-aq">AQ</span>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="issue-msg aq-msg">' + escHtml(issue.message) + '</div>' +
+                '<div class="card-actions">' +
+                    '<button class="btn-action ignore" data-action="ignore" data-index="' + index + '">✕ Dismiss</button>' +
+                '</div>';
+
+            // Wire dismiss button
+            var dismissBtn = card.querySelector('[data-action="ignore"]');
+            if (dismissBtn) {
+                dismissBtn.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    ignoreFix(index);
+                });
+            }
+            container.appendChild(card);
+            return;
+        }
+
+        // ── Regular issue card ─────────────────────────────────────────────
         if (!issue.corrected) manualCount++;
 
         var sev      = (issue.severity || 'warning').toLowerCase();
@@ -361,9 +537,7 @@ function renderIssues() {
             ? '<span class="preview-arrow">→</span><span class="preview-corrected">' + escHtml(issue.corrected) + '</span>'
             : '<span style="color:#9aa5b4;font-size:0.75rem;">(manual review)</span>';
 
-        var card = document.createElement('div');
         card.className = 'issue-card ' + cardClass;
-        card.id        = 'issue-' + index;
         card.title     = 'Click to navigate in document';
 
         card.innerHTML =
@@ -390,7 +564,6 @@ function renderIssues() {
         // Click card body → navigate
         card.addEventListener('click', function(e) {
             var t = e.target;
-            // Ignore clicks on buttons or inputs
             if (t.tagName === 'BUTTON' || t.tagName === 'INPUT') return;
             navigateToIssue(index);
         });
@@ -520,13 +693,17 @@ async function navigateToIssue(index) {
             var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
             if (idx < 0 || idx >= paragraphs.items.length) return;
             var para = paragraphs.items[idx];
-            if (issue.original.length > 250) {
+            if (!issue.original || issue.original.length > 250) {
                 para.select();
             } else {
                 var sr = para.search(issue.original, { matchCase: true });
                 sr.load('items');
                 await context.sync();
-                if (sr.items.length > 0) sr.items[0].select();
+                if (sr.items.length > 0) {
+                    sr.items[0].select();
+                } else {
+                    para.select();
+                }
             }
             await context.sync();
         });
@@ -542,7 +719,7 @@ async function applyFix(index) {
             var paragraphs = context.document.body.paragraphs;
             paragraphs.load('items');
             await context.sync();
-            var idx = issue.para_index;
+            var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
             if (idx < 0 || idx >= paragraphs.items.length) return;
             var para = paragraphs.items[idx];
             if (issue.original.length > 250) {
@@ -555,6 +732,18 @@ async function applyFix(index) {
                 if (sr.items.length > 0) {
                     sr.items[0].insertText(issue.corrected, Word.InsertLocation.replace);
                     sr.items[0].font.highlightColor = null;
+                } else {
+                    // Fallback: replace using JS replace and clear highlight
+                    var pText = para.text;
+                    if (pText.includes(issue.original)) {
+                        var newText = pText.replace(issue.original, issue.corrected);
+                        para.insertText(newText, Word.InsertLocation.replace);
+                    } else {
+                        var reg = new RegExp(escapeRegExp(issue.original), 'i');
+                        var newText = pText.replace(reg, issue.corrected);
+                        para.insertText(newText, Word.InsertLocation.replace);
+                    }
+                    para.font.highlightColor = null;
                 }
             }
             await context.sync();
@@ -575,7 +764,7 @@ function ignoreFix(index) {
         var paragraphs = context.document.body.paragraphs;
         paragraphs.load('items');
         await context.sync();
-        var idx = issue.para_index;
+        var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
         if (idx < 0 || idx >= paragraphs.items.length) return;
         var para = paragraphs.items[idx];
         if (issue.original.length > 250) {
@@ -584,7 +773,11 @@ function ignoreFix(index) {
             var sr = para.search(issue.original, { matchCase: true });
             sr.load('items');
             await context.sync();
-            for (var j = 0; j < sr.items.length; j++) sr.items[j].font.highlightColor = null;
+            if (sr.items.length > 0) {
+                for (var j = 0; j < sr.items.length; j++) sr.items[j].font.highlightColor = null;
+            } else {
+                para.font.highlightColor = null;
+            }
         }
         await context.sync();
     }).catch(console.error);
@@ -665,7 +858,7 @@ async function acceptAll() {
             // Group fixes by paragraph index (apply multiple fixes per para)
             var byPara = {};
             fixable.forEach(function(f) {
-                var pidx = f.issue.para_index;
+                var pidx = f.issue.global_para_index !== undefined ? f.issue.global_para_index : f.issue.para_index;
                 if (!byPara[pidx]) byPara[pidx] = [];
                 byPara[pidx].push(f);
             });

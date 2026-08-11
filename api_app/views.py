@@ -415,11 +415,13 @@ def analyze_text(request):
 
     data = serializer.validated_data
     lang = _resolve_language(data["target_language"])
-    config_path = os.path.join(settings.CONFIGS_DIR, data["config"])
+    config_name = data["config"]
+    config_path = os.path.join(settings.CONFIGS_DIR, config_name)
     lang_config_dir = settings.LANG_CONFIG_DIR
 
     try:
-        lang_engine = LanguageEngine(lang, lang_config_dir, settings.GEMINI_API_KEY or None)
+        gemini_key = data.get("gemini_api_key", "") or settings.GEMINI_API_KEY
+        lang_engine = LanguageEngine(lang, lang_config_dir, gemini_key or None)
         rule_engine = RuleEngine(config_path)
 
         paragraphs = re.split(r"\r\n|\r|\n", data["text"])
@@ -435,6 +437,14 @@ def analyze_text(request):
                 docx_para_index=i,
                 style_name="Normal",
             ))
+
+        # Classify the plain text (best effort)
+        classifier = StructureClassifier()
+        dom = classifier.classify(dom)
+        
+        # Populate Metadata
+        meta_val = MetadataValidator()
+        dom.front_matter, _ = meta_val.validate(dom.front_matter)
 
         _, lang_results, _ = lang_engine.process_document(dom, dry_run=True)
         rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang)
@@ -454,6 +464,39 @@ def analyze_text(request):
                     "fix_id":     r.fix_id,
                     "para_index": r.para_index,
                 })
+                
+        # Run EditorialOrchestrator to get Author Queries and Checker Issues
+        profile_data = ProfileDB.load_profile(config_name)
+        orchestrator = EditorialOrchestrator(profile_data)
+        workflow_issues, workflow_queries, _, _ = orchestrator.run_pipeline(dom)
+        
+        for wi in workflow_issues:
+            if wi.status != "Pass":
+                output.append({
+                    "rule_id": wi.rule_id,
+                    "category": wi.category,
+                    "severity": wi.severity,
+                    "message": wi.message,
+                    "original": wi.original,
+                    "corrected": wi.corrected,
+                    "status": wi.status,
+                    "fix_id": wi.issue_id,
+                    "para_index": wi.para_index
+                })
+                
+        # Also convert Author Queries into distinct issues for the Word Add-in
+        for wq in workflow_queries:
+            output.append({
+                "rule_id": "AUTHOR_QUERY",
+                "category": wq.category,
+                "severity": "Info",
+                "message": wq.text,
+                "original": "",
+                "corrected": "",
+                "status": "Unresolved",
+                "fix_id": wq.query_id,
+                "para_index": wq.para_index
+            })
 
         return Response(output)
 
