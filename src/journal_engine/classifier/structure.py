@@ -28,9 +28,22 @@ class StructureClassifier:
                     body_sections.append(current_body_section)
                 else:
                     # Collect title/authors (simplified heuristic)
-                    if not dom.front_matter.title:
-                        dom.front_matter.title = p.text
-                    elif len(dom.front_matter.authors) == 0:
+                    import re
+                    clean_text = re.sub(r'</?[a-zA-Z]+>', '', p.text).strip()
+                    is_title_style = p.style_name and "title" in p.style_name.lower()
+                    is_bold_title = p.runs and any(r.is_bold for r in p.runs) and len(p.text.split()) < 30
+                    is_xml_title = p.text.strip().startswith("<AT>")
+                    is_metadata_or_aff = any(x in clean_text.lower() for x in ["university", "department", "institute", "e-mail", "corresponding", "abstract", "keywords", "key words"])
+                    
+                    if (is_title_style or is_bold_title or is_xml_title) and not is_metadata_or_aff:
+                        if not dom.front_matter.title:
+                            dom.front_matter.title = p.text
+                            continue
+                            
+                    is_xml_auth = p.text.strip().startswith("<Auth>")
+                    is_author_candidate = dom.front_matter.title and len(dom.front_matter.authors) == 0 and not is_metadata_or_aff and len(p.text.split()) < 20
+                    
+                    if is_xml_auth or is_author_candidate:
                         dom.front_matter.authors.append(p.text)
                     
             elif current_section == "body":

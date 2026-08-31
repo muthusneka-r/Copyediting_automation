@@ -2,8 +2,11 @@ import json
 import re
 import uuid
 import os
+import logging
 from typing import List, Dict, Any, Callable, Optional, Tuple
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 from journal_engine.dom import DocumentDOM, Paragraph
 
 
@@ -29,6 +32,70 @@ class RuleResult(BaseModel):
     accepted: bool = True   # User's decision (default: accept all)
     category: str = ""      # Propagated from RuleConfig for UI grouping
     severity: str = ""      # Propagated from RuleConfig for UI badge
+    char_start: int = -1
+    char_end: int = -1
+    nav_context: str = ""
+    nav_offset: int = -1
+
+
+def compute_nav_context(text: str, start: int, end: int) -> Tuple[str, int]:
+    """
+    Extracts a searchable context string from `text` around `[start, end]`,
+    expanding to the nearest word boundaries, and returning the context string
+    and the offset of `start` within it.
+    """
+    if start < 0 or end < 0 or start > len(text):
+        return "", -1
+    
+    # Context window of at least 15 chars before and after
+    window = 15
+    ctx_start = max(0, start - window)
+    ctx_end = min(len(text), end + window)
+    
+    # Expand ctx_start left to the nearest space or start of string
+    while ctx_start > 0 and not text[ctx_start - 1].isspace():
+        ctx_start -= 1
+        
+    # Expand ctx_end right to the nearest space or end of string
+    while ctx_end < len(text) and not text[ctx_end].isspace():
+        ctx_end += 1
+        
+    nav_context = text[ctx_start:ctx_end]
+    nav_offset = start - ctx_start
+    return nav_context, nav_offset
+
+
+def deduplicate_issues(issues: List[RuleResult]) -> List[RuleResult]:
+    """
+    Deduplicates a list of RuleResults based on canonical source locations,
+    retaining only the first (highest priority) result for each distinct issue.
+    """
+    seen = set()
+    deduped = []
+    
+    for issue in issues:
+        # Invalid source-range issues (e.g. char_start < 0) are kept if they don't
+        # correspond to a valid text range, but we deduplicate based on what's available.
+        key = (
+            issue.para_index,
+            issue.char_start,
+            issue.char_end,
+            issue.original,
+            issue.corrected
+        )
+        
+        if key in seen:
+            logger.debug(
+                "Duplicate issue suppressed: %s, %s, [%s:%s]",
+                issue.category, issue.original, issue.char_start, issue.char_end
+            )
+            continue
+            
+        seen.add(key)
+        deduped.append(issue)
+        
+    return deduped
+
 
 
 def _get_protected_spans(para: Paragraph) -> List[Tuple[int, int]]:
@@ -158,7 +225,8 @@ class RuleEngine:
                 message=rule.description or f"Applied regex fix for {rule.rule_id}",
                 original=m.group(0),
                 corrected=corrected_text,
-                category=rule.category, severity=rule.severity
+                category=rule.category, severity=rule.severity,
+                char_start=m.start(), char_end=m.end()
             ))
         return results
 
@@ -192,9 +260,22 @@ class RuleEngine:
 
             for res in res_list:
                 if res.status != "Pass":
+                    # Validate against actual source to prevent structural boundary crossing
+                    if res.char_start >= 0 and res.char_end > res.char_start:
+                        is_valid, reason = para.validate_issue_against_source(
+                            res.char_start, res.char_end, res.original
+                        )
+                        if not is_valid:
+                            logger.debug("Discarding issue '%s' (Original: '%s'): %s", res.rule_id, res.original, reason)
+                            continue
+
                     # Stamp unique fix_id and para_index for UI binding
                     res.fix_id = str(uuid.uuid4())
                     res.para_index = para_index
+                    
+                    if res.char_start >= 0 and not res.nav_context:
+                        res.nav_context, res.nav_offset = para.compute_source_nav_context(res.char_start, res.char_end)
+                        
                     results.append(res)
 
                     if res.status == "Auto-fixed" and not dry_run:
@@ -271,7 +352,9 @@ class RuleEngine:
                             fix_id=str(uuid.uuid4()),
                             para_index=idx,
                             category="Structure",
-                            severity="Warning"
+                            severity="Warning",
+                            char_start=0,
+                            char_end=len(para.text)
                         ))
                     next_is_abstract = False  # Already handled
 
@@ -306,7 +389,9 @@ class RuleEngine:
                         fix_id=str(uuid.uuid4()),
                         para_index=idx,
                         category="Structure",
-                        severity="Warning"
+                        severity="Warning",
+                        char_start=0,
+                        char_end=len(para.text)
                     ))
                 next_is_abstract = False
 
@@ -345,7 +430,9 @@ class RuleEngine:
                 fix_id=str(uuid.uuid4()),
                 para_index=idx,
                 category="Formatting",
-                severity="Warning"
+                severity="Warning",
+                char_start=0,
+                char_end=len(para.text)
             ))
 
         if len(kw_list) < 4 or len(kw_list) > 8:
@@ -358,7 +445,9 @@ class RuleEngine:
                 fix_id=str(uuid.uuid4()),
                 para_index=idx,
                 category="Formatting",
-                severity="Warning"
+                severity="Warning",
+                char_start=0,
+                char_end=len(para.text)
             ))
 
     def apply_confirmed_fixes(
@@ -367,7 +456,13 @@ class RuleEngine:
         """
         Apply only the user-accepted auto-fixes back into the DOM.
         Groups fixes by paragraph and applies them in rule order.
+        Formatting (bold, italic, colour, etc.) is preserved because we operate
+        at the run level via replace_text_in_paragraph_runs instead of
+        overwriting runs[0] with the entire paragraph text.
         """
+        # Import here to avoid a circular import at module load time
+        from journal_engine.language.engine import replace_text_in_paragraph_runs
+
         fixes_by_para: Dict[int, List[RuleResult]] = {}
         for res in confirmed_results:
             if res.status == "Auto-fixed" and res.accepted and res.para_index >= 0:
@@ -377,25 +472,36 @@ class RuleEngine:
             if para_index >= len(dom.raw_paragraphs):
                 continue
             para = dom.raw_paragraphs[para_index]
-            current_text = para.text
             protected_spans = _get_protected_spans(para)
 
             for fix in fixes:
                 rule = self.rule_map.get(fix.rule_id)
                 if rule and rule.pattern:
+                    # Regex-based fix — apply at text level respecting protected spans
                     compiled = re.compile(rule.pattern)
-                    current_text = _sub_unprotected(
-                        compiled, rule.replacement, current_text, protected_spans
+                    new_text = _sub_unprotected(
+                        compiled, rule.replacement, para.text, protected_spans
                     )
-                elif fix.corrected:
-                    current_text = fix.corrected
+                    if new_text != para.text:
+                        # Apply the text change run-by-run to preserve formatting.
+                        # We find the changed substring and delegate to the run-aware helper.
+                        # For simple 1:1 replacements we can determine original via the match.
+                        for m in compiled.finditer(para.text):
+                            if _match_in_protected(m, protected_spans):
+                                continue
+                            original_match = m.group(0)
+                            try:
+                                corrected_match = m.expand(rule.replacement)
+                            except Exception:
+                                corrected_match = rule.replacement
+                            replace_text_in_paragraph_runs(para, original_match, corrected_match)
+                            # Recompute protected spans after each mutation
+                            protected_spans = _recompute_spans_for_text(para, para.text)
+                elif fix.original and fix.corrected and fix.original != fix.corrected:
+                    # Explicit original→corrected fix — use run-aware replacement
+                    replace_text_in_paragraph_runs(para, fix.original, fix.corrected)
+                    protected_spans = _recompute_spans_for_text(para, para.text)
 
-            if current_text != para.text:
-                if para.runs:
-                    para.runs[0].text = current_text
-                    for r in para.runs[1:]:
-                        r.text = ""
-                para.text = current_text
 
 
 def _sub_unprotected(

@@ -1,5 +1,6 @@
 {
   "publisher": "Sage India",
+  "language_variant": "en-GB",
   "version": "1.0",
   "abstract_min_words": 150,
   "abstract_max_words": 250,
@@ -16,6 +17,7 @@
     "consistency",
     "accessibility",
     "references",
-    "copy_editing"
+    "copy_editing",
+    "formatting"
   ]
 }

@@ -1,5 +1,6 @@
 {
   "publisher": "UniSC Risepoint",
+  "language_variant": "en-AU",
   "version": "1.0",
   "abstract_min_words": 100,
   "abstract_max_words": 200,
@@ -8,6 +9,7 @@
     "copy_editing",
     "headings",
     "tables_figures",
-    "accessibility"
+    "accessibility",
+    "formatting"
   ]
 }

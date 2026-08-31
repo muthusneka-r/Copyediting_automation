@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 
 class Run(BaseModel):
     text: str
@@ -12,6 +12,7 @@ class Run(BaseModel):
     is_citation: bool = False
     is_url: bool = False
     is_protected: bool = False
+    node_type: str = "w:r"
 
 class Paragraph(BaseModel):
     id: str
@@ -27,6 +28,63 @@ class Paragraph(BaseModel):
     source: str = "body"
     # The exact index in self.doc.paragraphs (body) or None for table cells
     docx_para_index: Optional[int] = None
+    # Map of char index in `text` to run index in `runs`
+    source_map: List[int] = Field(default_factory=list)
+
+    def validate_issue_against_source(self, char_start: int, char_end: int, original: str) -> Tuple[bool, str]:
+        """
+        Performs strict source-range validation.
+        Returns (is_valid, reason)
+        """
+        if char_start < 0 or char_end <= char_start:
+            return False, "Invalid character range"
+        if char_end > len(self.text):
+            return False, "Range exceeds paragraph length"
+        if self.text[char_start:char_end] != original:
+            return False, f"Text mismatch: '{self.text[char_start:char_end]}' != '{original}'"
+            
+        if self.source_map:
+            for i in range(char_start, char_end):
+                if i < len(self.source_map):
+                    run_idx = self.source_map[i]
+                    if run_idx < len(self.runs):
+                        if self.runs[run_idx].node_type == 'boundary':
+                            return False, "Issue crosses an unrepresented structural boundary"
+        return True, "Valid"
+
+    def compute_source_nav_context(self, char_start: int, char_end: int) -> Tuple[str, int]:
+        """
+        Computes nav_context and nav_offset using the literal text from runs,
+        skipping any artificial boundary runs.
+        """
+        if char_start < 0 or char_end <= char_start or char_start >= len(self.text):
+            return "", -1
+            
+        # First, expand the context window in the analysis text
+        window = 15
+        ctx_start = max(0, char_start - window)
+        ctx_end = min(len(self.text), char_end + window)
+        
+        while ctx_start > 0 and not self.text[ctx_start - 1].isspace():
+            ctx_start -= 1
+        while ctx_end < len(self.text) and not self.text[ctx_end].isspace():
+            ctx_end += 1
+
+        # Now extract the exact characters from runs, skipping 'boundary' runs
+        nav_context_parts = []
+        nav_offset = 0
+        
+        for i in range(ctx_start, ctx_end):
+            if i < len(self.source_map):
+                run_idx = self.source_map[i]
+                if run_idx < len(self.runs):
+                    run = self.runs[run_idx]
+                    if run.node_type != 'boundary':
+                        nav_context_parts.append(self.text[i])
+                        if i < char_start:
+                            nav_offset += 1
+        
+        return "".join(nav_context_parts), nav_offset
 
 class Section(BaseModel):
     title: Optional[str]

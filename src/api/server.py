@@ -74,7 +74,9 @@ def analyze_text(request: AnalyzeRequest):
         lang_config_dir = os.path.join(os.getcwd(), "configs", "language")
         
         # Initialize engines — Gemini key is supplied from the environment, not the client
-        lang_engine = LanguageEngine(request.target_language, lang_config_dir, GEMINI_API_KEY or None)
+        from journal_engine.core.rules_db import ProfileDB
+        profile_data = ProfileDB.load_profile(request.config)
+        lang_engine = LanguageEngine(request.target_language, lang_config_dir, GEMINI_API_KEY or None, profile=profile_data)
         rule_engine = RuleEngine(config_path)
         
         from journal_engine.dom import DocumentDOM, Paragraph, Run

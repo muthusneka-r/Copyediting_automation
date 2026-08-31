@@ -7,6 +7,7 @@ from .accessibility import AccessibilityChecker
 from .references import ReferencesChecker
 from .copy_editing import CopyEditingChecker
 from .jsd_tagging import JSDTaggingChecker
+from .formatting import FormattingChecker
 
 __all__ = [
     "FrontMatterChecker",
@@ -17,5 +18,6 @@ __all__ = [
     "AccessibilityChecker",
     "ReferencesChecker",
     "CopyEditingChecker",
-    "JSDTaggingChecker"
+    "JSDTaggingChecker",
+    "FormattingChecker"
 ]

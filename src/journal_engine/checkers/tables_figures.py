@@ -50,18 +50,22 @@ class TablesFiguresChecker(Checker):
                         )
                     ))
 
+        # Check sequence
         check_sequence(found_tables, "Table")
         check_sequence(found_figures, "Figure")
         
-        # Check if table/figure is cited in text
+        # Check if table/figure is cited in body text (caption itself must not count)
+        caption_indices = {idx for num, idx, text in found_tables} | {idx for num, idx, text in found_figures}
+        body_text_to_search = " ".join(p.text for i, p in enumerate(dom.raw_paragraphs) if i not in caption_indices)
+
         for num, idx, text in found_tables:
             citation = f"Table {num}"
-            if citation.lower() not in full_text.lower():
+            if citation.lower() not in body_text_to_search.lower():
                 issues.append(Issue(
                     rule_id="TABLE_UNCITED",
                     category="Structure",
                     severity="Warning",
-                    message=f"Table {num} is declared but not cited/referenced in the text.",
+                    message=f"Table {num} is declared but not cited/referenced in the body text.",
                     original=text,
                     para_index=idx,
                     rule_explanation=RuleExplanation(
@@ -73,12 +77,12 @@ class TablesFiguresChecker(Checker):
 
         for num, idx, text in found_figures:
             citation = f"Figure {num}"
-            if citation.lower() not in full_text.lower():
+            if citation.lower() not in body_text_to_search.lower():
                 issues.append(Issue(
                     rule_id="FIGURE_UNCITED",
                     category="Structure",
                     severity="Warning",
-                    message=f"Figure {num} is declared but not cited/referenced in the text.",
+                    message=f"Figure {num} is declared but not cited/referenced in the body text.",
                     original=text,
                     para_index=idx,
                     rule_explanation=RuleExplanation(

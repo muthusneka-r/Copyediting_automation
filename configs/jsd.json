@@ -9,7 +9,7 @@
       "severity": "Warning",
       "auto_fix": false,
       "description": "Spell out numbers from one to nine, 10 and above to remain in figures.",
-      "pattern": "\\b([1-9])\\b(?!\\s*(?:%|percent|per cent|mg|cm|kg|km|Hz|m|s|min|hour|hours|days|years|year|old))",
+      "pattern": "(?<!\\b[Ss]ection\\s)(?<!\\b[Ff]igure\\s)(?<!\\b[Tt]able\\s)(?<!\\b[Ee]quation\\s)(?<!\\b[Pp]age\\s)(?<!\\b[Rr]eference\\s)(?<!\\b[Rr]ef\\s)(?<!\\b[Ee]q\\s)(?<!\\b[Ff]ig\\s)(?<!\\b[Cc]hapter\\s)(?<!\\b[Ll]evel\\s)(?<!\\b[Ww]eek\\s)(?<!\\b[Mm]odule\\s)(?<!\\b[Ss]tep\\s)(?<!\\b[Ee]q\\.\\s)(?<!\\b[Ff]ig\\.\\s)(?<!\\b[Rr]ef\\.\\s)(?<![\\w.([\\-])\\b([1-9])\\b(?![\\w.\\])\\-])(?!\\s*(?:%|percent|per cent|mg|cm|kg|km|Hz|m|s|min|hour|hours|days|years|year|old))",
       "replacement": ""
     },
     {
@@ -28,6 +28,15 @@
       "auto_fix": false,
       "description": "Quotations of 45 words or more should be separated from the text and set as block quote. (Manual check)",
       "pattern": "'([^']{250,})'",
+      "replacement": ""
+    },
+    {
+      "rule_id": "JSD_CENTURY_SPELLING",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "JSD style requires centuries to be written as words (e.g. 'nineteenth century' not '19th century').",
+      "pattern": "\\b(\\d{1,2})(?:th|st|nd|rd)\\s+(century|centuries)\\b",
       "replacement": ""
     }
   ]

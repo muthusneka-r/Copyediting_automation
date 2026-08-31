@@ -14,13 +14,62 @@ def _parse_paragraph_revisions(p) -> Tuple[str, List[Run]]:
     runs = []
     text_parts = []
     
+    # We map characters to original source runs to allow validation.
+    # source_map[char_index] = run_index
+    source_map = []
+    
     def _traverse(element):
         tag = element.tag.split('}')[-1]
+        
+        # Non-text structural boundaries that should separate words
+        if tag in ('oMath', 'hyperlink', 'fldSimple', 'fldChar'):
+            # Explicit boundary marker BEFORE element
+            runs.append(Run(
+                text=" ",
+                is_protected=True,
+                node_type='boundary'
+            ))
+            text_parts.append(" ")
+            source_map.append(len(runs) - 1)
+
+            if tag == 'oMath':
+                # Extract math text manually because DocxRun.text ignores m:t
+                math_text_parts = []
+                for t_node in element.xpath('.//m:t', namespaces={'m': 'http://schemas.openxmlformats.org/officeDocument/2006/math'}):
+                    if t_node.text:
+                        math_text_parts.append(t_node.text)
+                math_str = "".join(math_text_parts)
+                
+                if math_str:
+                    runs.append(Run(
+                        text=math_str,
+                        is_protected=True, # Protect math text from spelling checks
+                        node_type='m:oMath'
+                    ))
+                    text_parts.append(math_str)
+                    # Map these characters to the newly appended run
+                    source_map.extend([len(runs) - 1] * len(math_str))
+            else:
+                # Traverse into hyperlinks and fields to get their child runs
+                for child in element:
+                    _traverse(child)
+            
+            # Explicit boundary marker AFTER element
+            runs.append(Run(
+                text=" ",
+                is_protected=True,
+                node_type='boundary'
+            ))
+            text_parts.append(" ")
+            source_map.append(len(runs) - 1)
+            return
+
         if tag == 'del':
             # Skip deleted text entirely
             return
             
         if tag == 'r':
+            # This matches w:r. (m:r is inside oMath which we handled above).
             from docx.text.run import Run as DocxRun
             r_obj = DocxRun(element, p)
             if r_obj.text:
@@ -29,9 +78,12 @@ def _parse_paragraph_revisions(p) -> Tuple[str, List[Run]]:
                     is_bold=r_obj.bold or False,
                     is_italic=r_obj.italic or False,
                     is_superscript=r_obj.font.superscript or False,
-                    is_subscript=r_obj.font.subscript or False
+                    is_subscript=r_obj.font.subscript or False,
+                    node_type='w:r'
                 ))
+                start_idx = len("".join(text_parts))
                 text_parts.append(r_obj.text)
+                source_map.extend([len(runs) - 1] * len(r_obj.text))
             return
 
         for child in element:
@@ -40,7 +92,7 @@ def _parse_paragraph_revisions(p) -> Tuple[str, List[Run]]:
     _traverse(p._element)
     
     effective_text = "".join(text_parts)
-    return effective_text, runs
+    return effective_text, runs, source_map
 
 
 class DocxParser:
@@ -67,7 +119,7 @@ class DocxParser:
         # We iterate the raw XML child order so that we get the exact
         # python-docx paragraph index needed for save_corrected_document.
         for p_idx, p in enumerate(self.doc.paragraphs):
-            text, runs = _parse_paragraph_revisions(p)
+            text, runs, source_map = _parse_paragraph_revisions(p)
 
             para = Paragraph(
                 id=f"p_{uid}",
@@ -75,7 +127,8 @@ class DocxParser:
                 text=text,
                 runs=runs,
                 source="body",
-                docx_para_index=p_idx          # exact index for save
+                docx_para_index=p_idx,
+                source_map=source_map
             )
             dom.raw_paragraphs.append(para)
             uid += 1
@@ -85,7 +138,7 @@ class DocxParser:
             for row_idx, row in enumerate(table.rows):
                 for col_idx, cell in enumerate(row.cells):
                     for cp_idx, cp in enumerate(cell.paragraphs):
-                        text, runs = _parse_paragraph_revisions(cp)
+                        text, runs, source_map = _parse_paragraph_revisions(cp)
                         if not text.strip():
                             continue  # truly empty table cells are safe to skip
 
@@ -98,7 +151,8 @@ class DocxParser:
                             text=text,
                             runs=runs,
                             source=source_tag,
-                            docx_para_index=None   # table cells tracked separately
+                            docx_para_index=cp_idx,
+                            source_map=source_map
                         )
                         dom.raw_paragraphs.append(para)
 
@@ -138,12 +192,23 @@ def _write_runs_back(docx_p, dom_p: Paragraph):
     """
     Update runs in a python-docx paragraph from a DOM Paragraph in-place,
     preserving all original font properties.
+
+    The DOM may contain virtual 'boundary' and 'm:oMath' runs that were
+    inserted by the parser but have no corresponding python-docx Run object.
+    We must skip those when aligning DOM run indices to actual DOCX runs so
+    that we never write math/boundary placeholder text back into a real run.
     """
+    # Build a list of DOM runs that correspond to real DOCX w:r runs
+    real_dom_runs = [
+        r for r in dom_p.runs
+        if r.node_type not in ("boundary", "m:oMath")
+    ]
+
     dom_run_idx = 0
     for docx_run in docx_p.runs:
         if docx_run.text:
-            if dom_run_idx < len(dom_p.runs):
-                docx_run.text = dom_p.runs[dom_run_idx].text
+            if dom_run_idx < len(real_dom_runs):
+                docx_run.text = real_dom_runs[dom_run_idx].text
                 dom_run_idx += 1
             else:
                 docx_run.text = ""

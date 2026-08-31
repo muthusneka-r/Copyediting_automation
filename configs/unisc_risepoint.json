@@ -72,7 +72,7 @@
       "severity": "Warning",
       "auto_fix": true,
       "description": "Do not use an apostrophe in decades (e.g., 1980s, not 1980's). UniSC §4.9.",
-      "pattern": "\\b(19|20)(\\d{2})['\u2019]s\\b",
+      "pattern": "\\b(19|20)(\\d{2})['’]s\\b",
       "replacement": "\\g<1>\\g<2>s"
     },
     {
@@ -134,9 +134,9 @@
       "category": "Spelling",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Use 'appendices' instead of 'appendixes' (Macquarie/UniSC).",
-      "pattern": "(?i)\\bappendixes\\b",
-      "replacement": "appendices"
+      "description": "Use 'appendixes' instead of 'appendices' (UniSC style guide exception).",
+      "pattern": "(?i)\\bappendices\\b",
+      "replacement": "appendixes"
     },
     {
       "rule_id": "COMPOUND_ADJ_HYPHEN",
@@ -144,7 +144,7 @@
       "severity": "Warning",
       "auto_fix": false,
       "description": "Compound adjectives before a noun should be hyphenated (e.g., 'well-known', 'high-quality'). Manual review required. UniSC §6.5.",
-      "pattern": "\\b(well|high|low|long|short|large|small|full|cross|self|non|pre|post)\\s+(\\w+)\\s+(\\w+)",
+      "pattern": "\\b(well|high|low|long|short|large|small|full|cross|self|non|pre|post)\\s+(?!(?:as|and|or|in|on|at|of|to|with|for|by|from|the|a|an|their|his|her|our|my|your|its|this|that|these|those|is|are|was|were|be|been|being|have|has|had)\\b)(\\w+)\\s+(?!(?:as|and|or|in|on|at|of|to|with|for|by|from|the|a|an|their|his|her|our|my|your|its|this|that|these|those|is|are|was|were|be|been|being|have|has|had)\\b)(\\w+)",
       "replacement": ""
     },
     {
@@ -152,18 +152,18 @@
       "category": "Formatting",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Cite figures as 'Figure N', not abbreviated 'fig. N' or 'Fig. N'.",
+      "description": "Cite figures as 'figure N', not abbreviated 'fig. N' or 'Fig. N'.",
       "pattern": "\\bfig\\.?\\s*(\\d+)",
-      "replacement": "Figure \\1"
+      "replacement": "figure \\1"
     },
     {
       "rule_id": "TABLE_CITATION_FORMAT",
       "category": "Formatting",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Cite tables as 'Table N', not abbreviated 'tab. N' or 'Tab. N'.",
+      "description": "Cite tables as 'table N', not abbreviated 'tab. N' or 'Tab. N'.",
       "pattern": "\\btab\\.?\\s*(\\d+)",
-      "replacement": "Table \\1"
+      "replacement": "table \\1"
     },
     {
       "rule_id": "EM_DASH_TO_EN_DASH",
@@ -197,8 +197,8 @@
       "category": "Formatting",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Do not place a period after a figure or table number label: 'Figure 6.2' not 'Figure 6.2.' UniSC §4.15.",
-      "pattern": "\\b(Figure|Table)\\s+(\\d+(?:\\.\\d+)?)\\.(?!\\d)",
+      "description": "Do not place a period after a figure or table number label: 'figure 6.2' not 'figure 6.2.' UniSC §4.15.",
+      "pattern": "(?i)\\b(figure|table)\\s+(\\d+(?:\\.\\d+)?)\\.(?!\\d)",
       "replacement": "\\g<1> \\g<2>"
     },
     {
@@ -307,6 +307,69 @@
       "auto_fix": false,
       "description": "Use 'Points' not 'marks' or '%' in assessment/task briefs. UniSC §1.",
       "pattern": "(?i)\\b(\\d+)\\s+marks?\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "MODULE_NAMING",
+      "category": "UniSC Naming",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Capitalise 'Module' when referring to a numbered module (e.g., Module 1). UniSC §1.",
+      "pattern": "\\bmodule\\s+(\\d+)\\b",
+      "replacement": "Module \\g<1>"
+    },
+    {
+      "rule_id": "TASK_NAMING",
+      "category": "UniSC Naming",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use 'Task [num]' instead of 'Assessment'. UniSC §1.",
+      "pattern": "(?i)\\bassessment\\s+(\\d+)\\b",
+      "replacement": "Task \\g<1>"
+    },
+    {
+      "rule_id": "LESS_FEWER",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Use 'fewer' for countable numbers (e.g. fewer people), 'less' for mass/volume. UniSC §3.",
+      "pattern": "\\bless\\b(?=\\s+\\w+s\\b)",
+      "replacement": ""
+    },
+    {
+      "rule_id": "DUE_TO_OWING_TO",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "'due to' is adjectival ('absence was due to illness'). Use 'owing to' or 'because of' adverbially. UniSC §3.",
+      "pattern": "\\bdue to\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "COMPRISE_OF",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Never use 'comprise of'. Use 'comprise' or 'is composed of'. UniSC §3.",
+      "pattern": "\\bcomprise of\\b",
+      "replacement": "comprise"
+    },
+    {
+      "rule_id": "IMPACT_VERB",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Avoid using 'impact' as a verb. Try 'affect' or 'influence'. UniSC §3.",
+      "pattern": "\\bimpact\\s+(?:on|upon)\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "LITERALLY_INTENSIFIER",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Avoid using 'literally' as an intensifier unless you mean it actually happened without exaggeration. UniSC §3.",
+      "pattern": "\\bliterally\\b",
       "replacement": ""
     }
   ]

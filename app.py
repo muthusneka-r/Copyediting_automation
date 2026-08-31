@@ -493,10 +493,13 @@ if uploaded_file is not None and "stage" not in st.session_state:
             # 5. Language Engine — DRY RUN
             status_area.info("🔤 Running language engine (spelling, grammar, & AI)...")
             progress_bar.progress(58, text="Language & AI analysis...")
+            from journal_engine.core.rules_db import ProfileDB
+            profile_data = ProfileDB.load_profile(selected_config)
             lang_engine = LanguageEngine(
                 target_language="uk" if selected_language == "Auto-Detect" else selected_language.lower(),
                 config_dir=lang_config_dir,
-                gemini_api_key=gemini_api_key
+                gemini_api_key=gemini_api_key,
+                profile=profile_data
             )
             dom, lang_results, consistency_report = lang_engine.process_document(dom, dry_run=True)
 

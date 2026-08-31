@@ -210,6 +210,27 @@ class TestEgIeComma:
         assert "EG_IE_COMMA" not in ids
 
 
+class TestCompoundAdjectives:
+    def test_compound_adjective_hyphenation_context_aware(self, engine):
+        """Rule COMPOUND_ADJ_HYPHEN must ignore grammatical phrases but flag adjectives."""
+        # True positives (should flag)
+        _check(engine, "A well known author wrote this.", "COMPOUND_ADJ_HYPHEN")
+        _check(engine, "The high quality data is here.", "COMPOUND_ADJ_HYPHEN")
+        _check(engine, "A long term study was conducted.", "COMPOUND_ADJ_HYPHEN")
+        
+        # True negatives (grammatical phrases, must NOT flag)
+        def assert_rule_passes(engine, text, rule_id):
+            results = _check(engine, text)
+            ids = [r.rule_id for r in results]
+            assert rule_id not in ids
+
+        assert_rule_passes(engine, "The cat as well as their dog.", "COMPOUND_ADJ_HYPHEN")
+        assert_rule_passes(engine, "They performed well as their leader.", "COMPOUND_ADJ_HYPHEN")
+        assert_rule_passes(engine, "Full of life, he ran.", "COMPOUND_ADJ_HYPHEN")
+        assert_rule_passes(engine, "Cross the road quickly.", "COMPOUND_ADJ_HYPHEN")
+        assert_rule_passes(engine, "Short of time, we hurried.", "COMPOUND_ADJ_HYPHEN")
+
+
 class TestContractionPeriods:
     def test_dr_period(self, engine):
         _check(engine, "Reviewed by Dr. Smith.", "CONTRACTION_PERIODS")
@@ -266,3 +287,73 @@ class TestConfigIntegrity:
     def test_no_duplicate_rule_ids(self, engine):
         ids = [r.rule_id for r in engine.rules]
         assert len(ids) == len(set(ids)), f"Duplicate rule IDs found: {[x for x in ids if ids.count(x) > 1]}"
+
+
+class TestTitleFormatClassification:
+    def test_title_format_exceptions(self):
+        from journal_engine.dom import DocumentDOM, Paragraph, Run
+        from journal_engine.classifier.structure import StructureClassifier
+        from journal_engine.checkers.front_matter import FrontMatterChecker
+        
+        # 1. "Storyboard" in Title case should NOT produce TITLE_FORMAT warning
+        dom1 = DocumentDOM()
+        dom1.raw_paragraphs.append(Paragraph(
+            id="p0",
+            text="Storyboard",
+            style_name="Title",
+            source="body",
+            docx_para_index=0,
+            runs=[Run(text="Storyboard")]
+        ))
+        
+        classifier = StructureClassifier()
+        dom1 = classifier.classify(dom1)
+        
+        # Verify it is classified as a title
+        assert dom1.front_matter.title == "Storyboard"
+        
+        checker = FrontMatterChecker()
+        issues1 = checker.check(dom1, {})
+        title_issues1 = [i for i in issues1 if i.rule_id == "TITLE_FORMAT"]
+        assert len(title_issues1) == 0
+        
+        # 2. A normal body paragraph should NOT be classified as title or produce TITLE_FORMAT warning
+        dom2 = DocumentDOM()
+        # Normal body text paragraph
+        body_text = "The details of momentum and energy modelling will become more important later in the CFD sequence. For this module, the important point is that the same control-volume balance logic applies across the governing equations."
+        dom2.raw_paragraphs.append(Paragraph(
+            id="p0",
+            text=body_text,
+            style_name="Normal",
+            source="body",
+            docx_para_index=0,
+            runs=[Run(text=body_text)]
+        ))
+        
+        dom2 = classifier.classify(dom2)
+        # It should not be classified as title since it doesn't match the title structure/heuristics
+        assert dom2.front_matter.title is None or dom2.front_matter.title != body_text
+        
+        issues2 = checker.check(dom2, {})
+        title_issues2 = [i for i in issues2 if i.rule_id == "TITLE_FORMAT"]
+        assert len(title_issues2) == 0
+        
+        # 3. Location mapping: verify the issue's para_index matches the paragraph containing the title
+        dom3 = DocumentDOM()
+        dom3.raw_paragraphs.append(Paragraph(
+            id="p0",
+            text="invalid title ending with period.",
+            style_name="Title",
+            source="body",
+            docx_para_index=0,
+            runs=[Run(text="invalid title ending with period.")]
+        ))
+        
+        dom3 = classifier.classify(dom3)
+        issues3 = checker.check(dom3, {})
+        title_issues3 = [i for i in issues3 if i.rule_id == "TITLE_FORMAT"]
+        
+        assert len(title_issues3) > 0
+        for issue in title_issues3:
+            assert issue.para_index == 0
+            assert dom3.raw_paragraphs[issue.para_index].text == dom3.front_matter.title

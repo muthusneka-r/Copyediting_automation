@@ -40,12 +40,34 @@ function _effectiveParaText(ooxml, fallback) {
             if (delArr[d].parentNode) delArr[d].parentNode.removeChild(delArr[d]);
         }
 
-        // Collect text from all <w:t> nodes that remain
-        var tNodes = xmlDoc.getElementsByTagNameNS(W, 't');
+        // Collect text from <w:t> nodes and <m:t> nodes
+        // Preserve order by walking the DOM instead of getElementsByTagNameNS
         var parts = [];
-        for (var t = 0; t < tNodes.length; t++) {
-            parts.push(tNodes[t].textContent || '');
+        var mathNS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+        
+        function traverse(node) {
+            if (node.nodeType === 1) { // Element
+                if (node.namespaceURI === W && node.localName === 't') {
+                    parts.push(node.textContent || '');
+                } else if (node.namespaceURI === mathNS && node.localName === 'oMath') {
+                    // Extract all <m:t> text inside the math equation
+                    var mNodes = node.getElementsByTagNameNS(mathNS, 't');
+                    var mText = [];
+                    for (var i = 0; i < mNodes.length; i++) {
+                        mText.push(mNodes[i].textContent || '');
+                    }
+                    // Insert boundary spaces around math, identical to the backend
+                    parts.push(mText.join('') + ' ');
+                    return; // Don't traverse inside oMath since we handled it
+                } else {
+                    for (var c = 0; c < node.childNodes.length; c++) {
+                        traverse(node.childNodes[c]);
+                    }
+                }
+            }
         }
+        traverse(xmlDoc.documentElement);
+        
         return parts.join('');
     } catch (e) {
         return fallback || '';
@@ -63,6 +85,16 @@ fetch('../config.json')
 Office.onReady(function(info) {
     if (info.host !== Office.HostType.Word) return;
 
+
+
+    // Wire up profile selector programmatically
+    var selectProfile = document.getElementById('profile-select');
+    if (selectProfile) {
+        selectProfile.addEventListener('change', function() {
+            setProfile(this.value);
+        });
+    }
+
     // Wire up main buttons
     var btnAnalyze   = document.getElementById('btn-analyze');
     var btnAcceptAll = document.getElementById('btn-accept-all');
@@ -75,29 +107,27 @@ Office.onReady(function(info) {
     // Start listening for Word selection changes (Navigation pane → Card)
     setupSelectionChangeListener();
 
-    // Wire up language toggle
-    var btnUK = document.getElementById('btn-lang-uk');
-    var btnUS = document.getElementById('btn-lang-us');
-    var btnAU = document.getElementById('btn-lang-au');
-    if (btnUK) btnUK.addEventListener('click', function() { setLanguage('uk'); });
-    if (btnUS) btnUS.addEventListener('click', function() { setLanguage('us'); });
-    if (btnAU) btnAU.addEventListener('click', function() { setLanguage('au'); });
+    // Language is automatically determined by style profile
 
     // Load persisted profile, language and API key
     try {
         var savedProfile = localStorage.getItem('selected_profile');
         if (savedProfile) {
             setProfile(savedProfile);
-        }
-        var savedLanguage = localStorage.getItem('selected_language');
-        if (savedLanguage) {
-            setLanguage(savedLanguage);
+        } else {
+            setProfile('sage_india.json');
         }
         var savedApiKey = localStorage.getItem('gemini_api_key');
+        var keyInput = document.getElementById('api-key-input');
         if (savedApiKey) {
             geminiApiKey = savedApiKey;
-            var keyInput = document.getElementById('api-key-input');
             if (keyInput) keyInput.value = savedApiKey;
+        }
+        if (keyInput) {
+            keyInput.addEventListener('change', function() {
+                saveApiKey(this.value);
+                clearAll();
+            });
         }
     } catch(e) {}
 
@@ -150,20 +180,31 @@ function hideLoader() {
 // ── Language ─────────────────────────────────────────────
 function setLanguage(lang) {
     currentLanguage = lang;
-    var btnUK = document.getElementById('btn-lang-uk');
-    var btnUS = document.getElementById('btn-lang-us');
-    var btnAU = document.getElementById('btn-lang-au');
-    if (btnUK) btnUK.classList.toggle('active', lang === 'uk');
-    if (btnUS) btnUS.classList.toggle('active', lang === 'us');
-    if (btnAU) btnAU.classList.toggle('active', lang === 'au');
+    var display = document.getElementById('lang-display');
+    if (display) {
+        var labelMap = {
+            'en-GB-oxford': '🇬🇧 British (Oxford -ize)',
+            'en-GB':        '🇬🇧 British (SI)',
+            'en-AU':        '🇦🇺 Australian (Macquarie)'
+        };
+        display.textContent = labelMap[lang] || lang;
+    }
     try {
         localStorage.setItem('selected_language', lang);
     } catch(e) {}
-    if (currentIssues.length > 0) analyzeDocument();
 }
 
 function setProfile(profile) {
     currentProfile = profile;
+    
+    var langMap = {
+        'sage_india.json':      'en-GB',
+        'jsd.json':             'en-GB-oxford',
+        'unisc_risepoint.json': 'en-AU'
+    };
+    var targetLang = langMap[profile] || 'en-GB';
+    setLanguage(targetLang);
+    
     var subtitle = document.getElementById('header-profile-subtitle');
     if (subtitle) {
         var subtitleMap = {
@@ -180,7 +221,7 @@ function setProfile(profile) {
     try {
         localStorage.setItem('selected_profile', profile);
     } catch(e) {}
-    if (currentIssues.length > 0) analyzeDocument();
+    clearAll(); // Invalidate stale results and highlights
 }
 
 function saveApiKey(val) {
@@ -239,10 +280,11 @@ async function analyzeDocument() {
             var globalIndices = [];
 
             if (paragraphs.items.length > 0) {
-                // Load both .text (for index mapping) and .ooxml (for clean TC text)
+                // Load .text and request OOXML (for clean TC text)
+                var ooxmlResults = [];
                 for (var i = 0; i < paragraphs.items.length; i++) {
                     paragraphs.items[i].load('text');
-                    paragraphs.items[i].load('ooxml');
+                    ooxmlResults.push(paragraphs.items[i].getOoxml());
                 }
                 for (var i = 0; i < bodyParagraphs.items.length; i++) {
                     bodyParagraphs.items[i].load('text');
@@ -256,7 +298,7 @@ async function analyzeDocument() {
                     // Use raw .text for index matching (navigation)
                     var rawText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
                     // Use OOXML-cleaned text for analysis (excludes deleted runs)
-                    var cleanText = _effectiveParaText(paragraphs.items[i].ooxml, rawText);
+                    var cleanText = _effectiveParaText(ooxmlResults[i].value, rawText);
                     cleanText = cleanText.replace(/\r/g, '').replace(/\n/g, '');
 
                     if (cleanText.trim().length > 0) {
@@ -292,9 +334,10 @@ async function analyzeDocument() {
 
                 paragraphs = bodyParagraphs;
 
-                // Load ooxml for clean TC-aware text
+                // Request OOXML for clean TC-aware text
+                var ooxmlResults = [];
                 for (var i = 0; i < paragraphs.items.length; i++) {
-                    paragraphs.items[i].load('ooxml');
+                    ooxmlResults.push(paragraphs.items[i].getOoxml());
                 }
                 await context.sync();
 
@@ -302,7 +345,7 @@ async function analyzeDocument() {
                 globalIndices = [];
                 for (var i = 0; i < paragraphs.items.length; i++) {
                     var rawText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
-                    var cleanText = _effectiveParaText(paragraphs.items[i].ooxml, rawText);
+                    var cleanText = _effectiveParaText(ooxmlResults[i].value, rawText);
                     cleanText = cleanText.replace(/\r/g, '').replace(/\n/g, '');
                     if (cleanText.trim().length > 0) {
                         paraTexts.push(cleanText);
@@ -355,25 +398,41 @@ async function analyzeDocument() {
 
             var issues = await response.json();
             
-            // Map each issue's local selection paragraph index to its global document index
+            // Map and verify each issue against the current document state
+            var verifiedIssues = [];
             issues.forEach(function(issue) {
-                if (issue.para_index !== undefined && globalIndices[issue.para_index] !== undefined) {
-                    issue.global_para_index = globalIndices[issue.para_index];
-                } else {
-                    issue.global_para_index = issue.para_index;
+                var localIdx = issue.para_index;
+                if (localIdx !== undefined && localIdx >= 0 && localIdx < paragraphs.items.length) {
+                    var rawText = paragraphs.items[localIdx].text || '';
+                    var ooxmlVal = (ooxmlResults && ooxmlResults[localIdx]) ? ooxmlResults[localIdx].value : '';
+                    var cleanText = _effectiveParaText(ooxmlVal, rawText);
+                    
+                    var exists = false;
+                    if (!issue.original || issue.original.trim() === '') {
+                        exists = true;
+                    } else if (issue.rule_id === 'AUTHOR_QUERY' || issue.rule_id === 'LANG_GEMINI_AI') {
+                        exists = rawText.trim().length > 0;
+                    } else {
+                        exists = rawText.includes(issue.original) || cleanText.includes(issue.original);
+                    }
+                    
+                    if (exists) {
+                        issue.global_para_index = (globalIndices && globalIndices[localIdx] !== undefined) ? globalIndices[localIdx] : localIdx;
+                        verifiedIssues.push(issue);
+                    }
                 }
             });
 
-            currentIssues = issues;
+            currentIssues = verifiedIssues;
 
             hideLoader();
             renderIssues();
-            updateSummaryBar(issues);
+            updateSummaryBar(verifiedIssues);
 
             var btnAcceptAll = document.getElementById('btn-accept-all');
-            if (issues.length > 0) {
+            if (verifiedIssues.length > 0) {
                 if (btnAcceptAll) btnAcceptAll.disabled = false;
-                await highlightIssues(context, issues, targetParagraphs);
+                await highlightIssues(context, verifiedIssues, targetParagraphs);
             } else {
                 setStatus('✅ No issues found — document is clean!');
             }
@@ -679,11 +738,116 @@ async function syncSelectionToCard() {
     } catch(e) { /* silently ignore */ }
 }
 
+// Helper to find exact range based on char_start index
+async function findExactRange(context, para, issue) {
+    if (!issue.nav_context) {
+        // Fallback to original text if nav_context is missing
+        var searchStr = issue.original;
+        if (!searchStr || searchStr.trim() === '') return null;
+        var sr = para.search(searchStr, { matchCase: true });
+        sr.load('items');
+        await context.sync();
+        if (sr.items.length === 0) return null;
+        if (sr.items.length === 1 || issue.char_start === undefined || issue.char_start < 0) {
+            return sr.items[0];
+        }
+        var paraStart = para.getRange(Word.RangeLocation.start);
+        var prefixRanges = [];
+        for (var i = 0; i < sr.items.length; i++) {
+            var prefix = sr.items[i].expandTo(paraStart);
+            prefix.load('text');
+            sr.items[i].load('text');
+            prefixRanges.push(prefix);
+        }
+        await context.sync();
+        
+        var bestMatch = sr.items[0];
+        var minDiff = 999999;
+        for (var i = 0; i < sr.items.length; i++) {
+            var computedOffset = prefixRanges[i].text.length - sr.items[i].text.length;
+            var diff = Math.abs(computedOffset - issue.char_start);
+            if (diff < minDiff) {
+                minDiff = diff;
+                bestMatch = sr.items[i];
+            }
+        }
+        return bestMatch;
+    }
+
+    // New logic using nav_context
+    var sr = para.search(issue.nav_context, { matchCase: true });
+    sr.load('items');
+    await context.sync();
+
+    if (sr.items.length === 0) {
+        return null;
+    }
+
+    var bestCtxMatch = sr.items[0];
+    if (sr.items.length > 1 && issue.char_start >= 0 && issue.nav_offset >= 0) {
+        // Find the correct nav_context occurrence
+        var expectedCtxStart = issue.char_start - issue.nav_offset;
+        var paraStart = para.getRange(Word.RangeLocation.start);
+        var prefixRanges = [];
+        for (var i = 0; i < sr.items.length; i++) {
+            var prefix = sr.items[i].expandTo(paraStart);
+            prefix.load('text');
+            sr.items[i].load('text');
+            prefixRanges.push(prefix);
+        }
+        await context.sync();
+
+        var minDiff = 999999;
+        for (var i = 0; i < sr.items.length; i++) {
+            var computedOffset = prefixRanges[i].text.length - sr.items[i].text.length;
+            var diff = Math.abs(computedOffset - expectedCtxStart);
+            if (diff < minDiff) {
+                minDiff = diff;
+                bestCtxMatch = sr.items[i];
+            }
+        }
+    }
+
+    if (issue.original && issue.original.trim() !== '') {
+        var innerSr = bestCtxMatch.search(issue.original, { matchCase: true });
+        innerSr.load('items');
+        await context.sync();
+        if (innerSr.items.length > 0) {
+            if (innerSr.items.length === 1) {
+                return innerSr.items[0];
+            }
+            var ctxStart = bestCtxMatch.getRange(Word.RangeLocation.start);
+            var innerPrefixes = [];
+            for (var i = 0; i < innerSr.items.length; i++) {
+                var prefix = innerSr.items[i].expandTo(ctxStart);
+                prefix.load('text');
+                innerSr.items[i].load('text');
+                innerPrefixes.push(prefix);
+            }
+            await context.sync();
+            
+            var bestInner = innerSr.items[0];
+            var innerMinDiff = 999999;
+            for (var i = 0; i < innerSr.items.length; i++) {
+                var computedOffset = innerPrefixes[i].text.length - innerSr.items[i].text.length;
+                var diff = Math.abs(computedOffset - issue.nav_offset);
+                if (diff < innerMinDiff) {
+                    innerMinDiff = diff;
+                    bestInner = innerSr.items[i];
+                }
+            }
+            return bestInner;
+        }
+    }
+    
+    // Fall back to highlighting the context
+    return bestCtxMatch;
+}
+
 // ── Navigate ─────────────────────────────────────────────
 async function navigateToIssue(index) {
     var issue = currentIssues[index];
     if (!issue) return;
-    // Highlight the card in the task pane
     highlightActiveCard(index);
     try {
         await Word.run(async function(context) {
@@ -693,21 +857,47 @@ async function navigateToIssue(index) {
             var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
             if (idx < 0 || idx >= paragraphs.items.length) return;
             var para = paragraphs.items[idx];
+            para.load('text');
+            await context.sync();
+
+            // Existence check: prefer nav_context (which is a longer anchor and survives
+            // whitespace normalization); fall back to issue.original for backwards compat.
+            var existsInPara = false;
+            if (issue.nav_context && issue.nav_context.length > 3) {
+                existsInPara = para.text.includes(issue.nav_context);
+            }
+            if (!existsInPara && issue.original && issue.original.trim() !== '') {
+                existsInPara = para.text.includes(issue.original);
+            }
+            if (!existsInPara && issue.original) {
+                // Last resort: normalised comparison (handles double-space issues)
+                var normParaText  = para.text.replace(/\s+/g, ' ');
+                var normOriginal  = issue.original.replace(/\s+/g, ' ');
+                existsInPara = normParaText.includes(normOriginal);
+            }
+            if (!existsInPara && issue.original) {
+                setStatus('⚠️ Cannot navigate — issue may have been resolved or the document has changed.');
+                return;
+            }
+
             if (!issue.original || issue.original.length > 250) {
                 para.select();
             } else {
-                var sr = para.search(issue.original, { matchCase: true });
-                sr.load('items');
-                await context.sync();
-                if (sr.items.length > 0) {
-                    sr.items[0].select();
+                var exactRange = await findExactRange(context, para, issue);
+                if (exactRange) {
+                    exactRange.select();
                 } else {
+                    // Final fallback: select the whole paragraph so the user can see the context
                     para.select();
+                    setStatus('ℹ️ Navigated to paragraph — exact position could not be highlighted.');
                 }
             }
             await context.sync();
         });
-    } catch(e) { console.error(e); }
+    } catch(e) {
+        console.error('navigateToIssue error:', e);
+        setStatus('⚠️ Navigation error: ' + (e.message || e));
+    }
 }
 
 // ── Apply Fix ────────────────────────────────────────────
@@ -722,16 +912,24 @@ async function applyFix(index) {
             var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
             if (idx < 0 || idx >= paragraphs.items.length) return;
             var para = paragraphs.items[idx];
+            para.load('text');
+            await context.sync();
+
+            // Verify existence before applying
+            if (issue.original && !para.text.includes(issue.original)) {
+                setStatus('Issue no longer exists in the document.');
+                removeIssueCard(index);
+                return;
+            }
+
             if (issue.original.length > 250) {
                 para.insertText(issue.corrected, Word.InsertLocation.replace);
                 para.font.highlightColor = null;
             } else {
-                var sr = para.search(issue.original, { matchCase: true });
-                sr.load('items');
-                await context.sync();
-                if (sr.items.length > 0) {
-                    sr.items[0].insertText(issue.corrected, Word.InsertLocation.replace);
-                    sr.items[0].font.highlightColor = null;
+                var exactRange = await findExactRange(context, para, issue);
+                if (exactRange) {
+                    exactRange.insertText(issue.corrected, Word.InsertLocation.replace);
+                    exactRange.font.highlightColor = null;
                 } else {
                     // Fallback: replace using JS replace and clear highlight
                     var pText = para.text;
@@ -871,9 +1069,14 @@ async function acceptAll() {
                 if (pidx < 0 || pidx >= paragraphs.items.length) continue;
                 var para  = paragraphs.items[pidx];
                 var fixes = byPara[pidx];
+                para.load('text');
+                await context.sync();
 
                 for (var k = 0; k < fixes.length; k++) {
                     var issue = fixes[k].issue;
+                    if (issue.original && !para.text.includes(issue.original)) {
+                        continue;
+                    }
                     applied++;
                     showLoader('Applying fix ' + applied + ' of ' + total + '…');
 
@@ -881,12 +1084,10 @@ async function acceptAll() {
                         para.insertText(issue.corrected, Word.InsertLocation.replace);
                         para.font.highlightColor = null;
                     } else {
-                        var sr = para.search(issue.original, { matchCase: true });
-                        sr.load('items');
-                        await context.sync();
-                        if (sr.items.length > 0) {
-                            sr.items[0].insertText(issue.corrected, Word.InsertLocation.replace);
-                            sr.items[0].font.highlightColor = null;
+                        var exactRange = await findExactRange(context, para, issue);
+                        if (exactRange) {
+                            exactRange.insertText(issue.corrected, Word.InsertLocation.replace);
+                            exactRange.font.highlightColor = null;
                         }
                     }
                 }
@@ -960,3 +1161,7 @@ function logAudit(issue, action, appliedText) {
         })
     }).catch(console.error);
 }
+
+// Global scope mapping for inline onchange attributes
+window.setProfile = setProfile;
+window.setLanguage = setLanguage;

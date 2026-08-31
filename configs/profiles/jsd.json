@@ -1,5 +1,6 @@
 {
   "publisher": "JSD Journal",
+  "language_variant": "en-GB-oxford",
   "version": "1.0",
   "extends": "sage_india.json",
   "abstract_min_words": 100,
@@ -13,6 +14,7 @@
     "accessibility",
     "references",
     "copy_editing",
-    "jsd_tagging"
+    "jsd_tagging",
+    "formatting"
   ]
 }

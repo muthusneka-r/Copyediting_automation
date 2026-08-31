@@ -1,0 +1,2056 @@
+University of the Sunshine Coast and Risepoint editorial style guide
+The editorial style is governed by this style guide and the online edition of the Macquarie dictionary and the Style manual for authors, editors and printers, 6th edition (2002), in that order of precedence.
+CONTENTS
+1 	UniSC naming conventions and other key information	4
+2 	General word list	4
+3	Troublesome words and usages	12
+4	Core style	23
+4.1	Spelling conventions	23
+4.2	Capitals	23
+4.3	Italics	25
+4.4	Abbreviations/acronyms	25
+4.5	Bulleted lists	27
+4.6	Plurals	28
+4.7	Numbers	29
+4.8	Currencies	30
+4.9	Time and dates	30
+4.10	Geography	30
+4.11	Scientific names in botany and zoology	31
+4.12	Legal usages	32
+4.13	Newspaper names	32
+4.14	Quotations	32
+4.15	Headings	33
+5	References and source	34
+5.1	Reference lists / bibliographies / in-text references	34
+5.2	Source lines	34
+6	Punctuation	34
+6.1	Comma	34
+6.2	Colon	38
+6.3	Semicolon	38
+6.4	Apostrophe	39
+6.5	Hyphenation	40
+6.6	En rule	41
+6.7	Ellipsis	42
+6.8	Quotation marks	42
+6.9	Solidus	42
+7	Common grammatical problems	43
+7.1	Parallelism	43
+7.2	Misplaced/dangling modifier	43
+7.3	Missing or unclear antecedent	44
+7.4	Defining/non-defining clauses	44
+7.5	Subject–verb agreement	45
+7.6	Run-on sentences	45
+7.7	Position of adverb	46
+7.8	“Only”	46
+7.9	Split infinitives	46
+7.10	Absolutes	46
+7.11	Active/passive	47
+7.12	Subjunctive	47
+7.13	Possessive with a gerund	47
+7.14	Prepositions taken by selected verbs, nouns, adjectives	48
+8	Clarity and conciseness	49
+8.1	Smothered verbs	49
+8.2	Tautology/redundancy	49
+8.3	Pretentious expression	50
+8.4	Other circumlocutions	51
+9	Avoiding discriminatory language	52
+1 	UniSC naming conventions and other key information
+The University of the Sunshine Coast or UniSC for short
+All courses will use Module #
+UniSC policy requires that each module of learning has no more than six numbered sections (e.g. Module 1.1 – Module 1.6). (The module landing page, active survey, perplexing points, workshop and module in review pages are in addition to these six sections; these pages are not numbered.) 
+Each numbered section may have one or many pages within it. If starting a new page in the middle of a numbered section, the heading hierarchy should reset, with the first heading on the page underneath Page (standard) to be styled as an H2 heading, even though it is unnumbered.
+Give “week” an initial cap when referring to in-text (e.g. “You will submit Task 1 in Week 2”).
+Task # (not “Assessment”; use numerals)
+Points (not “marks” or “%”) in assessment/task briefs
+Figure and table callouts (e.g. “figure 1.X” and “table 1.X”) are set in lowercase unless beginning a sentence.
+Course (not subject)
+Students
+Peers (when referring to classmates) (don’t mind as long as consistent)
+Live sessions for online classes
+Activity: Title (max cap after colon for activity, watch, listen titles) 
+Discuss activities have a page title but no title within the Discuss box
+Referencing
+APA7 or Harvard, as specified by the Course Coordinator
+Source lines use narrative citation style (see 5.2 Source lines for more detail)
+Anything created by UniSC needs a source line, complete with a copyright symbol – Source: © University of the Sunshine Coast (2023).
+Source lines for third-party materials should not include a copyright symbol.
+All materials used throughout the content must be included in the reference list (e.g. YouTube videos, source lines, readings, in-text citations).
+Video hosting
+Canvas Studio
+Assessments due
+Monday–Friday 9.30 am – 4.30 pm (default is Friday 10 am)
+Use double quotation marks. For a quote within a quote, use single quotation marks.
+Use en rule for dash (–), not an em rule (—).
+Subtitles and video durations are required for videos and podcast headings. Capitalise the word that follows the colon. For example: Watch: Video title [XX.XX mins] or Listen: Podcast title [XX.XX mins]
+Tone of voice: easygoing, quietly confident, fresh, unpretentious, positive, progressive and authentic. Speak directly to students, e.g. “Now you’ll explore…”
+Use descriptive hyperlinks when using URLs to link to online works; that is, the display text should accurately inform the student what the link is to. For example, “Read here” or “Read https://theconversation.com/au/topics/accessibility-26186” are incorrect. “Read articles on accessibility from The Conversation” is better. 
+In reference lists, regardless of the referencing style, hyperlink the title of the resource to its online location, rather than including the full URL (in line with above “descriptive hyperlinks” guidance). More info can be found in section 5 “References and source”.
+2 	General word list 
+This list notes where our editorial style for spelling differs from the online Macquarie dictionary. (Many of these may be consistent with the Macquarie online – these will be removed over time so the list includes only words that differ from the Macquarie.)
+A
+abridgement
+acknowledgement
+admissible
+adviser
+aeon
+aesthetic
+ageing
+air-conditioner(ing)
+all right
+alphanumeric
+although
+alumna (f s)
+alumnus (m s)
+alumnae (f pl)
+alumni (m or gen. pl)
+anaemic
+anaesthetic
+analog (technical)
+analogue (non-technical)
+annex (n, v, adj)
+antenatal
+antidumping
+antisocial
+any more
+any time
+apostasy
+appendixes
+arm’s length
+artifact
+asylum seeker
+attorney(s)-general
+audiovisual
+Australian Rules
+axe
+B
+babysit
+backdated
+backstreets
+back up (v), backup (n, adj)
+bandwidth
+banister
+banknote
+barbecue
+barcode
+battle front
+baulk
+benchmark
+benefited
+bicentenary
+bicentennial
+bilingual
+bimonthly
+birthrate
+birthplace
+bit (b)
+bitmap
+biweekly
+black market
+bloodstream
+boathouse
+bondholder
+bookkeeping(er)
+bookmaker
+bookseller
+boom–bust cycle
+boyfriend
+breakdown (n)
+break-even (n, adj)
+breakup (n)
+burnout (n)
+bushwalk (n, v)
+business activity statement (BAS)
+businessperson(people)
+by-law
+by-line
+bypass
+by-product
+bystander
+byte (B) (8 bits)
+byway
+byword
+C
+café
+campfire
+campsite
+canefields
+canvass (solicit)
+carcass
+carpark
+cash flow
+cashbook
+CD-ROM
+centring
+changeover
+chatroom
+check box
+check-in (n, adj)
+checklist
+checkout (n, adj)
+checkup (n)
+childbirth
+childcare (n, adj)
+childlike
+chilli
+chi-square test
+city-dwellers
+clearcut
+clip art
+clipboard
+clocktower
+clockwise
+clockwork
+close-knit
+coalmine(r)
+coefficient
+coexist
+collectable (n, adj)
+combated
+common sense (n)
+commonsense (adj) 
+common law (n, adj)
+compact disc
+consensus
+cooperate
+co-opt
+coordinate
+co-processors
+copy edit
+copy editing
+copy editor
+cost–benefit
+cost-plus (adj)
+counterargument
+counterintuitive
+court martial
+courthouse
+courtroom
+co-worker
+cross-cultural
+curricular (adj)
+cutback (n)
+cut-off (n)
+cybercrime
+cybernetics
+cyberpunk
+cyberspace
+cyberspy
+cyber attack
+cyber bullying
+cyber criminal
+cyber intelligence
+cyber security
+cyber stalking
+cyber terrorism
+D
+dark web
+darknet
+dataset
+daycare (n, adj)
+decision making
+decision maker 
+deep web
+dependant (n)
+dependent (adj)
+deselect
+desiccate
+de-skilling
+desktop
+dialogue
+diarrhoea
+dietitian
+disoriented
+dispatch
+distill
+dotcom
+downside (n)
+Down syndrome
+down time
+downmarket (adj)
+drier (comp adj)
+drop-down menu
+dryer (machine)
+dysfunctional
+E
+Earth (the globe, planet)
+earth (the ground)
+easygoing
+e-business
+e-cash
+e-commerce
+ecotourism
+ecstasy
+electronic funds transfer (EFT)
+electronic funds transfer at point of sale (EFTPOS)
+email
+encyclopedia
+endmatter
+endnote
+end-user
+engine-room
+enroll
+every day (n, adv)
+everyday (adj)
+exploitative
+extranet
+eyewitness
+F
+facade
+fallout
+fetid
+fieldwork
+figurehead
+Filipino (m), Filipina (f)
+film-maker
+finetune
+firewall
+firsthand
+first-in first-out (FIFO)
+flashpoint
+fledgling
+flexitime
+flier (leaflet)
+flowchart
+flu
+flyer (pilot)
+focused
+foetus
+four-wheel drive (4WD) (n)
+four-wheel-drive (adj)
+free will (n)
+freelance (n, v)
+freshwater (adj)
+frontmatter (prelims)
+fulfil(ment)
+full-time
+fundraising(er)
+G
+Gantt chart
+gatehouse
+gatekeeper
+geolocation
+gigabyte (GB)
+girlfriend
+gold rush
+goldfields
+goldmine(r)
+goodbye
+governor(s)-general
+granddaughter
+great-grandson
+groundwater (adj)
+guerilla
+guesthouse
+guesstimate
+guidebook
+H
+hairsbreadth
+half-fill (v)
+halftone
+halfway
+handmade
+handwritten
+hard copy (n)
+hardcopy (adj)
+hardworking
+harebrained
+health care (n, adj)
+hiccup
+hi-tech
+holidaymaker
+holistic
+homemade
+home page
+homoeopath
+homeowner
+honour
+humerus (bone)
+hyperlink
+hypertext markup language (HTML)
+hypertext transfer protocol (HTTP)
+I
+idiosyncrasy
+ill feeling
+ill health
+ill will
+impinging
+impostor
+inbox
+indispensable
+infra-red
+in-house
+inquiry
+install
+instalment
+instil
+intergroup
+inter-item
+internet
+interpretive
+interrelated
+intranet
+in-vitro
+J
+jackeroo
+jail
+joystick
+judgement
+just-in-time (JIT)
+L
+laissez-faire
+languorous
+laptop
+lawsuit
+layperson(people) 
+lead time
+leftover
+leukemia
+life cycle
+lifelong
+lifetime
+liquefy
+logbook
+log off (v), logoff (adj)
+longtime
+lowercase (n, v, adj)
+M
+machine gun
+mannequin
+manoeuvre
+makeup
+markdown
+marketplace
+markup
+MasterCard
+medieval
+megabyte (MB)
+member states
+metadata
+microcomputers
+micropayments
+midair (adj) 
+midpoint
+midway
+mileage
+mindmapping
+mini-series
+minuscule
+misspell
+motorbike
+motorcar
+mould
+multicultural
+multidimensional
+multifaceted
+multilayered
+multimedia
+multimethods
+multinational
+multipurpose
+multiracial
+multiskilling
+multistage
+multitasking
+Muslim
+N
+naive
+naivety
+nanotechnology
+nationwide
+nearby
+neoclassical
+nerve-racking
+net (internet)
+nonexistent
+nonparticipant
+nonprofit
+non-fiction
+nonsexist
+non-smoker
+nonverbal
+no-one 
+north-east
+north-west
+O
+office holder
+offline
+off-site
+one-third
+ongoing
+online
+on-site
+orient (v)
+orthopedic
+outback (n, adj)
+outsourcing
+overreact
+owner-manager
+P
+Paleolithic
+payoff (n)
+pediatric
+peninsular (adj)
+permissible
+phoney
+phosphorus
+photograph
+photo (inf)
+PIN (not PIN number)
+placename
+policy making 
+policymaker
+policyholder
+postgraduate
+post-haste
+postmodern(ism)
+postnatal
+postwar, prewar
+preamble
+precondition
+predefined
+predetermine
+predominantly
+pre-empt
+prepackaged
+prepaid
+prepress
+prerecorded
+prerequisite
+preschool
+preventive
+printout
+program
+proofread
+publicly
+pull-down menu
+R
+rainforest
+real time (n)
+real-time (adj)
+rearrange
+reassess
+reinvent
+record keeping
+redesign
+renege
+reopen
+reorder
+re-read
+rerun
+restaurateur
+résumé
+reusable
+rewrite
+Richter scale
+roadblock
+rock’n’roll
+roleplay
+roll out (n, v)
+run-off (n)
+S
+sacrilegious
+salespeople
+sanserif
+scary
+sceptical
+screenprint(ing)
+screenshot
+scroll bar
+seabed
+seawater (adj)
+secondhand
+semiautonomous
+setup (n)
+sharebroker
+shareholder
+sharemarket
+sheikh
+shiftworker
+shop floor (n)
+shopfloor (adj)
+shortcut
+shrinkwrap
+side effect
+skilful
+slowdown (n)
+smartcard
+smoky
+snapper
+sociocultural
+socioeconomic
+south-east
+South-East Asia
+south-west
+speciality (n)
+specialty (adj, n)
+spellcheck(er)
+stand-alone (n, adj)
+stockmarket
+stockbroker
+stockholder
+stocktake(ing)
+storey
+stormwater (adj)
+storyboard
+stylebook
+stylesheet
+subfolder
+subheading
+submenu
+subprime
+subset
+substandard
+subsystem
+subtopic
+subunit
+sugar cane (n)
+sugarcane (adj)
+supersede
+synch
+T
+takeaway (food)
+takeover
+targeted
+task force
+taxi driver
+taxiing
+teamwork
+teleconference
+terabyte (TB)
+thankyou (adj)
+third party (adj.)
+three-quarters
+time frame
+timekeeping
+timeline
+toolbar
+toolbox
+touch screen
+towards
+toxemia
+trademark
+tradename
+tradeoff (n)
+tranquilliser
+transatlantic
+transpacific
+trojan horse (in computing)
+T-shirt
+turnover
+typeface
+tyre
+U
+underway
+underrate
+underrepresent
+underuse
+underutilise
+upmarket
+uppercase (n, v, adj)
+usable
+usage
+V
+verandah
+vermilion
+vice-president
+videoconferencing
+viewpoint
+voice mail
+W
+wartime
+water table
+web (www)
+web address
+web chat
+web design
+web directory
+webcam
+web editor
+weblink
+web node
+web page
+website
+web writer
+wellbeing
+who’s who (generic)
+wi-fi
+wildcard
+wilful
+windowsill
+win–lose
+woollen
+word processing
+workbook
+workers compensation
+workforce
+workflow
+workload
+workplace
+worksheet
+workstation
+World Heritage List
+World Heritage site
+World Intellectual Property Organization (WIPO)
+Worldview
+world wide web
+worldwide
+worthwhile
+X
+x-ray
+Y
+year-end (n, adj)
+3	Troublesome words and usages
+These words and phrases are often misused and need careful attention when editing.
+a/an
+Use a before an aspirated “h” (a hotel, a historian, a hypothesis), an before a silent “h” (an hour, an heir, an honour).
+about/around
+about preferred when approximately is meant.
+all/all of
+“Of” is needed only when followed by a pronoun (All the food has arrived, but They ate all of it).
+alternate/alternative
+alternate – by turns, or a substitute; alternative – offering a choice
+ambivalent/ambiguous
+ambivalent – torn, with conflicting feelings about; ambiguous – open to differing interpretations
+amend/emend
+amend – correct an error, make slight improvements; emend – remove errors in text
+amiable/amicable
+amiable – friendly (of people); amicable – cordial (of an arrangement)
+anticipate/expect
+anticipate – to realise beforehand or forestall (e.g. to anticipate a tennis shot); 
+expect – to believe that something will happen
+any more/any time
+Both are always set as two words.
+appraise/apprise
+appraise – to estimate; apprise – to inform
+art work/artwork
+art work – a work of art; artwork – illustrations, e.g. in a book
+assay/essay
+assay – to analyse, test; essay – to attempt
+at/in
+Generally, use at for small towns, in for cities, states and countries, but in for your home town.
+because/since
+Use because when referring to reasons, since when referring to time:
+Since they met, they have been inseparable.
+Because they understand each other, they work well together.
+before/prior to
+prior to is stilted; use before.
+between/among
+Use between where relationship is essentially reciprocal (“treaties between countries”); use among for distributive relationships (“shared among many”). 
+biannual/biennial
+biannual – twice a year; biennial – every second year
+bibliography/reference list
+A bibliography includes all sources used in preparation of a work.
+A reference list contains only those sources cited in the work.
+blond/blonde
+Use blond as adjective in all cases; avoid blonde as fair-haired woman.
+botanic/botanical
+Use botanical (botanic archaic, preserved mostly in botanic gardens and societies).
+carat/caret
+carat – unit of measure for weight of precious stones; caret – proofreader’s insertion mark
+certainty/certitude
+certainty – conviction based on reason; certitude – conviction based on belief
+choice
+choice implies alternatives: writers who say there is “only one choice” in a situation usually mean to suggest there is only one course or path – i.e. there is no choice at all.
+classic/classical
+classic – an enduring model in its field, of the first class (a general term);
+classical – of the first class (referring to literature, language, the arts, and ancient Greece and Rome, e.g.)
+comic/comical
+comic – intended to be funny; comical – funny, whether intended or not
+compare to/compare with
+compare to likens things: “He compared Brisbane to a big country town.”
+compare with contrasts things (i.e. considers their similarities and differences): “Compared with her home town, Brisbane felt lively and exciting.”
+complement(ary)/compliment(ary)
+complement – complete; complementary – completing, rounding out
+compliment – praise, congratulate; complimentary – praising, given free of charge
+continual/continuous
+continual – repeated, but with interruptions; continuous – constant
+currently/presently
+currently – now, at present; presently – in the near future
+decided/decisive
+decided – without question (decided opposition);
+decisive – conclusive (decisive victory)
+defective/deficient
+defective – faulty; deficient – lacking
+definite/definitive
+definite – firm; definitive – all-encompassing, authoritative
+derisive/derisory
+derisive – conveys ridicule, contempt; derisory – invites ridicule, contempt
+different from/than/to
+Different from is traditional; different to is increasingly common; avoid different than.
+discomfit/discomfort
+discomfit – thwart; discomfort – make uneasy
+discreet/discrete
+discreet – circumspect, judicious; discrete – separate, distinct
+disinterested/uninterested
+disinterested – impartial; uninterested – not interested
+distinct/distinctive
+distinct – clear; distinctive – having a special character
+downward(s), upward(s) etc.
+without “s” – adjective; either way for adverb.
+draft/draught
+You draft a document, but draught a plan, drawing etc.
+due to/owing to
+due to – caused by; owing to – because of
+due to operates adjectivally to qualify a noun:
+	Her absence was due to illness.
+owing to is used adverbially:
+	She was absent owing to [because of] illness.
+each
+each is singular:
+	× Insert a line space between each paragraph.
+	ü Insert a line space after each paragraph.
+	× Each list item is separated by a comma.
+	ü The list items are separated by commas.
+each other/one another
+Customarily, each other applies only to two people, one another to more than two.
+economic/economical
+economic – adjective formed from the word “economics”, so use only in this context;
+economical – thrifty
+effectively
+is not a synonym for “in effect”; it means “producing the intended or expected result”.
+egoism/egotism
+egoism – selfishness; egotism – excessive self-conceit
+electric/electrical
+electric – blanket, cell, charge, circuit, current, field, force, kettle, motor, shock
+electrical – appliance, cable, conductor, device, energy, power, signal, resistance, storm, wire
+emotional/emotive
+emotional – full of, subject to, emotion (“an emotional person”, “an emotional disorder”); emotive – likely to evoke an emotional response (“The politician used emotive language to win votes.”)
+enervate/energise
+enervate – weaken; energise – invigorate
+enhance/increase
+enhance means to raise to a higher degree, intensify; it is not (or not often) a synonym for increase.
+enquire/inquiry
+enquire – to ask a question; inquiry – an investigation
+ensure/insure
+ensure – make certain of or secure; insure – guarantee against loss or harm.
+Only American writers use insure to mean “ensure”.
+equal to/equal with
+equal to – capable of; equal with – level with
+erupt/irrupt
+erupt – break out suddenly; irrupt – enter suddenly or forcibly
+exhausting/exhaustive
+exhausting – tiring; exhaustive – thorough, complete
+fictional/fictitious
+fictional – a work of the imagination; fictitious – counterfeit, false
+finalise
+Avoid where possible; use complete, conclude.
+firm/company
+firm should be used when referring to a business partnership (e.g. of lawyers or accountants), as opposed to a limited liability company.
+-fold word endings
+always closed up (twofold, a hundredfold)
+forceful/forcible
+forceful – suggests potential for force, also persuasive; forcible – indicates use of force
+for ever/forever
+for ever – for always; forever – continually
+forego/forgo
+forego – precede; forgo – do without
+foreword/preface
+foreword – usually written as an endorsement by someone other than the author;
+preface – written by the author as a short (pre)introduction
+fortuitous
+means accidental or by chance, not lucky or fortunate.
+fulsome
+excessively flattering, servile, insincere; often misused (as in “fulsome praise”)
+further/farther
+Use either for distance but only further for time.
+get, got
+Avoid this verb when a more precise alternative is available (e.g. obtain, become, receive, fetch, take).
+grisly/grizzly
+grisly – gruesome, horrifying; grizzly or grizzled – grey (as of hair)
+heterogeneous/heterogenous
+heterogeneous – composed of unlike elements; heterogenous – having diverse origins
+historic/historical
+historic – memorable, well known or important in history (“a historic building”);
+historical – relating to or concerned with history (“a historical society”)
+homogeneous/homogenous
+homogeneous – composed of elements of same kind; homogenous – having common origin
+hopefully
+Traditionally an adverb meaning “with hope” or optimistically; increasingly used in the sense of “We/I hope…”, although this usage is best avoided in formal writing.
+however
+As a conjunction it is followed by a comma:
+	“However, he could be wrong.”
+As an adverb it is not:
+	“However hard he tried, he could not get it right.”
+Note: 	× “He thinks he is winning, however he could be wrong.” (This is a run-on sentence.) 
+	ü “He thinks he is winning; however, he could be wrong.”
+	ü “He thinks he is winning. However, he could be wrong.”
+if/whether
+Use if when suggesting a condition, whether when alternatives are implied:
+	“If the alarm sounded, the staff would leave the building.”
+	“They did not know whether the alarm signified an emergency or merely a test.”
+impact (on) / affect
+Avoid using impact as a verb – try affect or influence; also avoid using to mean “impression”.
+include
+Using this verb when introducing a series or list indicates that the series is incomplete, as in:
+	× “John Wiley includes three publishing divisions, School, Higher Education, and 	Professional and Trade.”
+Replace “includes” with has or comprises.
+infer/imply
+infer – to conclude; imply – to hint at:
+	“Should I infer from your hostility that you believe I implied you are a liar?”
+ingenuous/ingenious
+ingenuous – open and frank, also artless, innocent; ingenious – extremely clever
+interment/internment
+interment – burial; internment – imprisonment
+inveigh/inveigle
+inveigh (against) – speak or write with hostility (about); inveigle – entice, persuade using guile
+last/past
+Use past when referring to a time period ending in the present (“in the past three years”).
+Don’t use last when you mean latest. (“The last issue of the magazine” indicates the final issue before the publication folded; use latest for the most recent issue.)
+less/fewer
+less – when referring to mass or volume; fewer – when referring to numbers (“fewer apples”, “less apple juice”; “fewer heroes”, “less heroism”; “fewer potatoes”, “less potato”; “fewer words”, “less wordiness”)
+like/such as
+Like excludes, such as includes. Logically, “books like Moby-Dick” cannot include Moby-Dick. Observe the distinction in formal writing.
+like
+Avoid using like as a conjunction:
+	× “He could not type like she could.”
+	ü “He could not type as [well as] she could.”
+-like adjectival endings
+Close up except where stem word ends in an “l” (lifelike, businesslike, but shell-like).
+literally
+means just that (actually, without exaggeration), yet it is frequently used as an intensifier, as in “He was literally torn apart by the news”. Avoid the word unless you mean it.
+luxuriant/luxurious
+luxuriant – very productive, growing extremely fast; luxurious – characterised by luxury
+major/majority of
+hackneyed; use main, most instead
+may/might
+If the sentence is in the present tense, use may, unless the intent is to be more tentative.
+	“She says she may not come today.” (present)
+	“She said she might not come that week” (past)
+	“Might I stay?” is present tense but more tentative than “May I stay?” 
+mean/median
+mean – midpoint in a distribution; median – middle value in a distribution
+mid
+The adjective does not require a hyphen except when used in an adjectival compound (“in mid air” [note: “midair collision”], “in mid 1998”, “in the mid 1980s”, but “a mid-year exam”, “a mid-2006 film release”).
+militate/mitigate
+militate – work against a likely outcome; mitigate – to soften or ease
+-most adjectival endings
+are closed up unless the stem word ends in “m” (uppermost, northernmost, rearmost)
+mother, father etc.
+Lowercase unless used without possessive pronoun as a name or form of address:
+	My father walked in. “Hello, Father.”
+multiple
+should not be used where many is meant.
+myriad
+an indefinitely great number – only use as an adjective.
+nation/country
+nation – people of a country; country – geographical entity
+naught/nought
+naught – nothing (“it came to naught”); nought – the number zero
+nauseated/nauseous
+nauseated – feeling sick; nauseous – sickening, causing nausea
+news agency/newsagency
+news agency (AP, Reuters etc.); newsagency (newsagent, local shop)
+none
+may take a singular or plural verb form. The number of the verb agrees with the number of the phrasal complement of none – singular when meaning not one part of a single whole (“None of his wit was appreciated.”); plural when meaning not one member of a group (“None of his colleagues were amused.”)
+number/numeral
+Numerals are numbers expressed in figures (“the numeral 9”).
+obsolete/obsolescent
+obsolete – out of date, no longer used; obsolescent – on its way to becoming obsolete
+	“The computer was obsolescent when he bought it; now it is obsolete (he can’t even buy parts).”
+-odd
+Always join this suffix with a hyphen (“50-odd people”, not “50 odd people”).
+over/more than
+Use more than rather than over when qualifying numbers, amounts etc.:
+	“More than 40 people attended.”
+	“The car fetched more than $20 000.” 
+partly/partially
+partly – in part; partially – incompletely
+peaceable/peaceful
+peaceful – tranquil, serene; peaceable – disposed to peacefulness
+per
+“kilometres per hour”; “per capita” (not “per head”); but “she earned $40 000 a year”.
+per cent
+Always spell out and use with numerals (8 per cent), except in tables and figures.
+Use percentage (not “percent”) as noun.
+plus
+May be used as a preposition (meaning “added to”) or an adjective (“the plus sign”), but not as a conjunction in place of “and”.
+practicable/practical
+practicable – able to be done; practical – useful 
+practically
+should not be used to mean almost, virtually
+precedence/precedent
+precedence – priority over; precedent – previous example of
+precipitate/precipitous
+precipitate – headlong, hasty, rash; precipitous – steep, like a precipice
+preceding/previous
+Use preceding to indicate what came directly before, previous to indicate something that came before (but not directly before).
+	“The preceding section considers…”
+	“In a previous module…” (though “an earlier” might be better)
+pro rata
+may be used adverbially, but not adjectivally
+proscribe/prescribe
+proscribe – to ban; prescribe – to recommend
+purposely/purposefully
+purposely – intentionally; purposefully – determinedly
+rack/wrack
+rack – put under strain (“nerve-racking”, “racked with pain/guilt”);
+wrack – wreck (among other meanings) (“wrack and ruin”).
+re-
+As a prefix, use hyphen only to avoid ambiguity:
+re-creation, re-cover, re-mark, re-serve
+or before an initial “e”:
+re-election, re-enter, re-evaluate, pre-eminent, pre-empt
+Otherwise, close up (exception – re-read).
+rebut/refute
+rebut – answer, dispute, reject; refute – disprove 
+regard
+with regard to; in regard to; as regards – note that the first two idioms take singular form; all three are generally best avoided, though. Try about, concerning or regarding.
+repel/repulse
+repel – disgust; repulse – drive back
+rightly/rightfully
+rightly – correctly, properly, appropriately; rightfully – justly, legitimately
+Roman/Arabic, roman/italic
+Roman/Arabic numerals; roman/italic type 
+schoolteacher
+but “secondary school teacher”; the same principle applies to schoolboy/girl/children etc.
+sewage/sewerage
+Sewage is waste; sewerage is the system (pipes etc.) used to dispose of it.
+sex/gender
+Gender is often used synonymously with (as a euphemism for) sex. Context is all: in a psychology, sociology or cultural studies text the distinction between sex, when referring to biology, and gender, when referring to socialisation, should be retained.
+so-called / known as
+Don’t put quote marks around the words/phrases following these qualifying expressions.
+some
+Avoid when approximately or about is meant.
+some time / sometime
+When “some” is used as an adjective, two words are used (“The decision was made some time ago”). When used adverbially, it is set as one word (“He will arrive sometime soon”).
+that
+that as a conjunction is often best omitted even in formal writing (as it is in speech) without compromising sense or clarity:
+	“A monopoly can charge any price (that) it wishes.”
+“She earned a commission on every unit (that) she sold.”
+“This is the rationale for government intervention, irrespective of the form (that) it takes.”
+Note the verbs (e.g. believe, think, suppose) that usually do not need to be followed by that:
+	“Suppose there are more sellers than buyers of a good.”
+	“Mr Crean believed he could transform the party.”
+tortuous/torturous
+tortuous – twisting and turning; torturous – causing agony and distress
+treble/triple
+Use treble for three times the size, triple for in three parts:
+	“She trebled her winnings when she won the triple jump.”
+troop/troupe
+troop – of soldiers, monkeys; troupe – of actors, players
+try to/try and
+The colloquial “try and” is unacceptable in good writing.
+various/varying
+various – diverse, of different kinds; varying – subject to change, marked by diversity
+venal/venial
+venal – corruptible; venial – excusable 
+waiver/waver
+waiver (n) – document that refrains from insisting on something (legal); waver (v) – falter
+when/where
+Avoid introducing a definition with “is where…” or “is when…”
+	× “Insomnia is where you can’t sleep.”
+	ü “Insomnia is not being able to sleep.”
+	× “Freezing is when water reaches 32 degrees Fahrenheit.”
+	ü “Freezing is the solidification of water at 32 degrees Fahrenheit.”
+Try to avoid constructions such as “a case where” or “situations when”; cases/situations (for example) are neither places nor times. Replace with in which, on which or to which, or recast the sentence:
+	× “It was a situation where she could make full use of her training.”
+	ü “It was a situation in which she could make full use of her training.”
+	ü “It was an opportunity for her to make full use of her training.”
+whence/thence
+Generally avoid these archaic adverbs. If they do need to be used, remember that they mean from where and from there, so that “from whence” and “from thence” is always tautological, therefore always incorrect.
+while
+An adverb of time, while should not be overused as a conjunction; although, but, and or whereas are better. However, it can be used instead of although in the sense of “at the same time as”:
+	× “While many women work the first shift, few are found on the second.” (must be although)
+ü “While she was waiting, she read a magazine.”
+ü “While I disagree with you, I don’t deny your right to your opinion.”
+who/whom
+The correct use of the relative pronoun whom today sounds stilted and awkward in many settings, especially in dialogue (“Whom do you mean?”, “Whom shall we invite?”). But the distinction is retained in formal contexts:
+	“The new CEO, whom the board appointed last week,…”
+	“The union delegate with whom negotiations commenced…”
+If you are unsure whether to use the subjective (who) or objective (whom) form, there are several simple ways to check. In your mind, move the pronoun to follow the verb and replace the relative pronoun (who/whom) with a personal pronoun (he/him). “The board appointed him [not he].” “Negotiations commenced with him [not he].” “Do you mean her [not she]?”) Note: The object of a preposition is always in the objective case (“between you and me”, “some of us workers went home”, “you don’t need a friend like him”).
+whole
+Avoid using as an intensifier (“a whole new idea”, “a whole raft of policies”).
+whose
+may refer to either people or things:
+	“The computer whose hard drive needs replacing…”
+is less clumsy than
+	“The computer the hard drive of which needs replacing…”
+4	Core style
+4.1	Spelling conventions
+Use Australian spelling and words (e.g. aeroplane, not “airplane”; motor vehicle, not “automobile”, footpath, not “sidewalk”; cinema, not “movie theatre”).
+Note that the spelling of organisations and other proper names is fixed, not to be changed according to our style. Similarly, quoted material should not be altered to conform to UniSC or Risepoint spelling style.
+Spell adjectives ending -(e)able with no “e” in words such as usable, sizable, scalable, likable, measurable, notable, movable, tradable, unmistakable, salable (exceptions are words in which the preceding consonant is soft – e.g. changeable, manageable, traceable, irreplaceable).
+In verbs/adjectives ending in -ed or -t (burned, dreamed, leaned, learned, smelled, spilled, spoiled etc.), generally reserve -t for the adjective, -ed for the past tense and past participle (he dreamed of burnt cake). 
+In -er/-or noun endings, generally opt for -er (adviser, convener, propeller, protester); but note exceptions, including bettor, executor, lessor; also, agent nouns formed from verbs ending in -ate always take -or ending (communicator, demonstrator, illustrator, operator).
+Spell past and future tenses of verbs ending in “l” with a double “l”, as in channelled, modelling, enrolled, trialled; exception: paralleled).
+Spell past and future tenses of verbs ending in “t” with one “t” or two depending on where the stress falls on the word (committed, refitted, allotted, but benefited, budgeted, targeted, marketed).
+In French words commonly used in English, retain the accents where necessary to avoid ambiguity or to clarify pronunciation/emphasis (café, cliché, communiqué, fiancée, résumé, but art deco, debacle, vis-a-vis)
+Avoid archaisms (among, not “amongst”, while, not “whilst”, amid, not “amidst”, from where, not “whence”).
+Avoid slang and contractions in general content. (They may have some use in cases etc.).
+4.2	Capitals
+	Capitalise:
+Prime Minister, President, Premier, Minister (of the Crown), Governor-General, Attorney-General, Chair, Queen etc. only when referring to the incumbent or when preceding name as title (e.g. the former prime minister; the Prime Minister, Mr Howard; Premier Beattie). 
+Government when used as part of a specific title (the Queensland Government, the Commonwealth Government, but the Australian government, the Howard government, the federal government).
+Commonwealth (when referring to Australia or to the British Commonwealth)
+Parliament in formal titles or when referring to a specific body (the Commonwealth Parliament)
+names of political parties (Liberal Party, Australian Labor Party)
+government departments (the Department of Health)
+government ministries (Health, Immigration, Finance, the minister of Foreign Affairs)
+other formal political bodies (Cabinet, Treasury, House of Representatives, Senate, Crown)
+Brisbane City Council, the city council (the council)
+Supreme Court, High Court (the court, the family court)
+university departments, faculties and subjects (Fine Arts, History, Business Administration, Chemistry)
+proprietary names (Aspro, Coca-Cola, Coke), but note that over time some brand names pass into generic use and are therefore acceptably lowercased (aspirin, bandaid, biro, walkman); it is often possible to avoid the issue by choosing an alternative (tissue rather than “Kleenex”; photocopy rather than “Xerox”, etc.)
+accepted names of historical periods (the Bronze Age, the Middle Ages, the Elizabethan Age, the Reformation, the Renaissance, the Enlightenment, the Great Depression, the Cold War)
+	Lowercase:
+federal (federal government, federal Parliament), except as part of an official name (Federal Court of Australia, Federal Police)
+government, unless part of a formal title (the Beattie government, the Australian government, state and local government)
+state and territory, but note that the Territory is sometimes used as a synonym for the Northern Territory.
+parliament (generic), parliamentary, parliamentarians
+the party (political), unless it creates ambiguity 
+royal, the royal family, a/the royal commission, except in full title (the Royal Commission into Black Deaths in Custody)
+rivers, streets, roads, mountains etc. in generic references or in plural (the Swan River, but the Snowy and Tambo rivers; the corner of George and Queen streets)
+generic historical references such as ice age, gold rush, a depression, the space age, the nuclear age, medieval, baroque, classical
+cross-references to main elements of the content itself (the preface, the acknowledgements, the glossary)
+cross-references within the content (figure 4.1, table 14.2 BUT in Module 3)
+roman type, venetian blind, french windows etc.
+4.3	Italics
+	Set in italics:
+the names of newspapers, magazines, journals; books, plays, long poems; musical works (including CDs and other recordings); films, videos, radio and television programs (School texts in which TV programs are referred to extensively may be an exception), paintings, sculptural works
+the names of specific ships, aircraft and other vehicles
+legislation and legal cases
+the scientific names of plants and animals (genus and species)
+foreign words and phrases not in general use in English
+set-off words/phrases being emphasised, introduced or defined. Note:
+		× What is the meaning of a metalanguage?
+		ü What is the meaning of metalanguage?
+	Set in roman:
+the titles of articles, book chapters, stories, lectures, short poems, the titles of episodes of radio and television series, songs (all set in quotes)
+the names of rock bands and other music ensembles and performers
+the common names for plants and animals (blue gum, redback spider), and common generic names (amoeba, arachnid) 
+foreign words that are familiar in English, such as rapport, cliché, communiqué, a priori, résumé, ad hoc, non sequitur, fait accompli (if it’s not in Macquarie, it probably should be italicised, but discretion should be used)
+Latin abbreviations such as ibid., et al., v., vs etc.
+the Bible, books within the Bible. (Note: Lowercase bible when used metaphorically, as in SI Chemical Data is the chemist’s bible.)
+punctuation following an italicised word or phrase, unless the punctuation belongs to that word or phrase.
+4.4	Abbreviations/acronyms
+Contractions use the first and last letters of a word and sometimes other letters in between (Dr, Mr, Ltd, Pty, edn, eds, figs, nos, dept, St Paul, Cwth, Qld). Contractions do not take a full stop (exception: no., for number, to avoid ambiguity). Capitalise the same way as you would for the full word.
+Abbreviations contain the first letter or first few letters of a word (ed., fig., etc., Prof., Hon., Corp., Inc.) and do take a full stop to represent missing letter(s). Capitalise the same way as you would for the full word within the context.
+Initialisms include the first letters of words in a term and are pronounced as letters, not as a word (US, UK, NZ, PNG, PC, TV, IQ) Initialisms don’t take full stops.
+Acronyms take the initial letters of the words in a term and are pronounced as a word. Acronyms do not take full stops. Note that some acronyms are all caps (ASIO, ATSIC, TAFE), some are all lowercase (sonar, modem, laser, dotcom, sitcom), and some may be all caps or initial cap/lowercase, in which case the latter style is preferred (Anzac, Unicef, Oxfam). If unsure of capitalisation, check Macquarie Dictionary style. 
+Some shortened forms are a combination of an initialism and an acronym (DFAT, EPIRB, CPAP, JPEG).
+For abbreviations use the, an or a as appropriate, e.g. the ATO, a DVD, an SME. Choose a or an based on the sound of the first letter. Note, generally an acronym of an organisation will not take the (e.g. … ruling by ASIC, not … ruling by the ASIC), but an abbreviation will (e.g. … decision by the ATO, not … decision by ATO).
+For initialisms use the, an or a as appropriate, e.g. the ATO, a DVD, an SME. Choose a or an based on the sound of the first letter. Note, generally an acronym of an organisation will not take the (e.g. … ruling by ASIC, not … ruling by the ASIC), but an abbreviation such as an itialism will (e.g. … decision by the ATO, not … decision by ATO).
+In the first instance, spell out in full all but the commonest abbreviations/acronyms, followed by the abbreviation/acronym itself in parentheses.
+Standard short forms of most units of measure (km, mm, m, cm, g, kg) don’t take a point and are separated from figure by a space (exceptions: 10c, 10%, $2m).
+When using short form for degrees (temperature), insert a space between numeral and degree symbol (32 °C).
+Never use hyphens in expressions containing abbreviations – 250 cc motorcycle, 128 bit file, not “250-cc motorcycle” or “128-bit file”.
+Abbreviate circa to “c.”, not “ca”.
+Don’t use “etc.” in running text except in parentheses. If necessary, use (sparingly) and so on. Don’t use “etc.” or “and so on” in combination with “e.g.” or “for example”.
+The short forms of Australian states and territories are: 
+ACT, NSW, NT, Qld, SA, Tas., Vic., WA
+Short forms of academic degrees (bachelor’s, master’s, doctorate etc.) do not take full stops (BA, BSc, MA, MSc, MPhil, PhD, LLB, DipEd etc.). Also, honours is Hons.
+4.5	Bulleted lists
+In lists (other than multiple choice questions), if the introduction suggests a specific number of points (There are five steps in this process.), or the order of the points is significant (The steps listed below should be carefully followed.), use a numbered list. Otherwise, use bullets.
+If each of the points in a list of bulleted (or alphabetised/numbered) points is a full sentence, capitalise the first word and end each point with a full stop:
+When walking in that direction you may notice several things:
+There are three dogs on the street.
+There are two possums in the tree.
+There are four cats on the grass.
+The introductory sentence may end with a colon to clarify the link between intro and list. However, sometimes this link is expressed so clearly in the intro that this device is unnecessary:
+	The four advantages to this approach are listed below. 
+If each of the points in a list of bulleted (or alphabetised/numbered) points is a word or part of a sentence (or makes a full sentence with the introductory phrase), lowercase the initial of the first word of each point (unless the word is a proper noun). The only punctuation in the list of points is the final full stop. Don’t use “and” after the second-last point. The headword or introductory phrase preceding the list of points is followed by a colon and should not make a full sentence:
+It has been observed that:
+there are three dogs on the street
+there are four possums in the tree
+there are two cats on the grass.
+or
+Which of the following:
+does not fit
+is irrelevant
+is very silly?
+or
+The three objectives of the exercise were to:
+determine the areas needing attention
+identify and cost the remedial work required
+present the results of the investigation to the committee.
+Note that if the above two examples were multiple choice questions, you would delete the colon, and each bullet point would end with a full stop. In multiple choice questions following a question mark, capitalise the first word of each point, whether or not it makes a sentence (don’t add a final full stop if it doesn’t):
+Which of the following is very silly?
+Zig and zag
+Bungee jumping
+Swimming with crocodiles 
+The boy is selfish. Select the option below that best demonstrates this.
+The boy always pushes to the front.
+The boy talks over his mother.
+The boy never listens.
+For subordinate points within a bulleted list (sublists), use en rules (don’t use more than two levels of indention). For example:
+There are several points to consider. These include:
+the time of day it happened
+where it happened
+those who witnessed the accident
+		–  their names
+		–  their ages.
+When full-sentence bullet points have an introductory keyword, phrase or sentence), set this in italics and follow with a full stop.
+There are three things to consider:
+Size. This has a major impact on…
+Location. This should be checked for…
+Orientation. This has a bearing on…
+or
+Three things to consider are:
+size. This has a major impact on…
+location. This should be checked for…
+orientation. This has a bearing on…
+4.6	Plurals
+“The number is”, “a number are”. Note also that “a lot of”, “a group of”, “a range of” and similar constructions may also take a plural verb.
+In “neither…nor” constructions, when the nouns are singular, the verb is also singular; but when either noun is plural, a plural verb is needed. 
+Neither the premier nor his deputy was present at the meeting.
+Neither musicians nor conductor were prepared for the applause.
+Neither on its own (without nor) always takes a singular verb:
+Neither of the musicians was trained.
+Companies and organisations take a singular verb:
+Ansett has promised to pay its staff their full entitlements.
+John Wiley & Sons is a market leader in educational publishing.
+The class of noun that includes economics, politics, semantics, statistics, tactics takes a singular verb when referring to the body of knowledge or profession (Economics is his favourite subject), but a plural when referring to separate activities, facts or attitudes (The statistics were revealing).
+Collective nouns take a singular or plural verb depending on the writer’s intended meaning – i.e. whether speaking of a single unit or a collection of elements:
+	The team stands at the top of the league. 
+	The team feel they are playing at the top of their form.
+Use the following plural forms (all taking a plural verb):
+addenda, bacteria, criteria, errata, media, phenomena, strata 
+aquariums, colloquiums, curriculums, equilibriums, honorariums, memorandums, premiums, referendums, sanatoriums, ultimatums 
+bureaus, chateaus, gateaus, plateaus, tableaus
+buffaloes, cargoes, dingoes, dominoes, echoes, frescoes, heroes, mangoes, potatoes, tomatoes, vetoes, volcanoes
+crescendos, curios, dynamos, egos, fiascos, folios, ghettos, logos, mementos, merinos, mosquitos, mottos, pianos, placebos, porticos, provisos, quartos, radios, ratios, scenarios, studios, videos, zeros
+hoofs, roofs, calves, halves, wharves
+algae, alumnae (f), antennae (of insects), antennas (of radio/TV installations), formulae (science), formulas, larvae, vertebrae
+apexes, indexes (book) indices (maths), vortexes, appendixes
+alumni, bacilli, cacti, concerti, foci, fungi, gladioli, nuclei, radii, stimuli, virtuosi
+apparatuses, syllabuses
+Data may take a singular verb where it refers to a batch or block of information rather than separate items. In some other contexts, too, singular agreement may sound more natural and less forced. Discretion should be used, but the chosen style should be adopted consistently.
+4.7	Numbers
+Generally, spell out one to nine; otherwise use numerals, except when beginning a sentence. But round numbers (where precise numbers aren’t required) are spelled out in text (About two thousand people came to the event).
+In text, very large numbers are expressed in numerals followed by million, billion etc. (3.5 million rather than “3 500 000” or “3½ million”).
+According to now internationally accepted convention, billion = thousand million, trillion = million million. 
+Use a thin space instead of a comma to denote thousands in numbers above 9999.
+In number spans, use en rule and adopt Hart’s Rules style (note teens) (24–30,
+24–9, 302–8, 315–19, 30–6); don’t shorten spans when using roman numerals; repeat only last two numerals in year spans (1976–78), except in birth and death dates, which are set in full (1924–1989).
+Ordinal numbers: Use words (eleventh) unless it is unwieldy (250th), and except in figures, tables or references. Note that superscript letters are not used with ordinal numbers (3rd, not 3rd). 
+Don’t combine “between…and” or “from…to” constructions with en rules (“between 25 and 30”, “from 1939 to 1945”, not “between 25–30”, “from 1939–45”).
+In running text, use Arabic numerals in parentheses to itemise points within text narrative – (1), (2), (3) etc. – unless this is confusing, in which case use (a), (b), (c) etc. or bullets:
+The report will consider among other things (1) the reaction of the board, (2) the input of the shareholders and (3) the findings of the investigation.
+Two and a half years ago… (no hyphens), the 2½-year-old (boy), half, 
+one-third, one and three-quarters
+Use numerals with per cent unless beginning a sentence.
+Decimal points should always be preceded by a unit value, even if zero (0.216). Exceptions include (a) cases where the number can never be greater than one, such as in correlations, proportions and levels of probability (p < .05); (b) weapons calibres (a .303 rifle).
+4.8	Currencies
+US$, A$, NZ$, HK$, S$ (not $US, $A, USD, AUD)
+Set whole dollar amounts with zeros in same context with fractional amounts (They cost $20, but They cost between $18.50 and $20.00).
+euros (€)
+$5.25 million
+¥40 000, £500
+If the short form of $16 million is required (e.g. in a graph), use $16m.
+4.9	Time and dates
+5.27 pm, four-thirty, half past nine
+4 am or 4.00 am, but 4.00 am to 6.30 am
+When using 24-hour clock, 0000 = midnight, 2345 = 11.45 pm. For more precise times that include seconds, use colons (18:35:09).
+AD 100, 1200 BC (try to avoid using)
+3 March; Wednesday, 3 March, 2023…; 3 March 2001 (don’t use ordinal numbers in dates (1st, 3rd, 4th)
+EST, PST or eastern standard time, Pacific standard time
+the nineteenth century (not “19th century”), eighteenth-century painting
+The 1980s and 1990s (not “The 1980s and ’90s”)
+Don’t refer to a single year using two digits (not ’94, but 1994).
+4.10	Geography
+Refer to the postcode section of the White Pages for Australian placenames. Note: central Australia, far north, Kata Tjuta (not the Olgas), Leichhardt, Mount Kosciuszko, the Red Centre, the top end (colloq.), Uluru (not Ayers Rock), the wet tropics, south-east Queensland.
+Capitalising compass points may be appropriate in specific contexts: 
+In Australia, the Far North and Far North Queensland, and the Near North (for South-East Asia)
+In geopolitical contexts, the North (the rich nations of the developed world) is contrasted with the South (the poor developing countries), Third World. 
+countries of the West, the Western world
+Avoid Eurocentric terms such as “Far East”, “Near East” (Middle East is unlikely soon to be superseded).
+Distinguish between Great Britain (the island comprising England, Wales and Scotland), the United Kingdom or Britain (the political entity including Great Britain and Northern Ireland) and the British Isles (which include the whole of Ireland and offshore island groups). Britain is the official short form of the United Kingdom of Great Britain and Northern Ireland.
+western Europe, eastern Europe (lowercase unless historical or political context suggests otherwise)
+Note: Asia–Pacific (n, adj), Central Asia, East Asia, South Asia, Baghdad, Beijing, Cambodia (not Kampuchea), Jakarta, Kathmandu, Pacific Rim countries, Papua New Guinea, Teheran, Tiananmen Square.
+Note: The Netherlands is the political entity, Holland the popular name. the River Thames (not the Thames River), the Greenwich meridian, Romania, the United States (US as adj only).
+4.11	Scientific names in botany and zoology
+class (cap rom)	Mammalia
+order (cap rom)	Carnivora
+family (cap rom)	Felidae
+genus (cap ital)	Felis
+species (l.c. ital)	cattus
+Lowercase common names (camellia, noisy miner, Indian mynah).
+species (sp.) (plural spp.)
+After the species name has been referred to in full once, the genus component can be abbreviated to a capital first letter plus full point (Felis cattus becomes F. cattus).
+An unspecified member of a genus is indicated as sp. (roman), as in Felis sp. – used when the writer knows the genus but not the species of an animal or plant.
+Reference to more than one member of a species is indicated as spp. (roman) as in Felis spp. (This would include small cats of the genus Felis such as Felis cattus (domestic cat), Felis pardalis (ocelot) and Felis caracal (lynx).)
+The Cambridge Scientific Style and Format is a useful resource for editors of science texts.
+4.12	Legal usages
+Italicise legislation when using full title (the Copyright Act 1968 (Cwlth), or the Copyright Act 1968; thereafter the Copyright Act)
+Bills are set in roman.
+Act and Bill remain capped when standing alone.
+Italicise court cases:
+	Commonwealth v. Bond Associates
+	Sharpe v. Bellwood (1985) 214 CLR 50
+References to Justices, Chief Justices etc.: Lopes, J or Smith, CJ (no points).
+4.13	Newspaper names
+If the definite article is known to be part of the masthead of a newspaper or magazine, it is retained (capped and italicised) in text:
+The Advertiser (Adelaide), The Age, The Australian, The Australian Business Review, The Australian Financial Review, The Bulletin, The Courier-Mail, The Economist, The Mercury (Hobart), The New York Times, The New Zealand Herald, The Sydney Morning Herald, The Times (London), The West Australian
+	but
+BRW, the Jerusalem Post, the Los Angeles Times, the New York Herald Tribune, the New York Post, the Northern Territory News, the Toronto Star 
+Note: “The article, published in The Bulletin,…” but “the Bulletin article…”, “in the Melbourne Age”. Note too that the article is dropped in reference lists and bibliographies.
+4.14	Quotations
+Use British style for punctuating direct speech – e.g. punctuation such as commas and full stops are set outside quotation marks in all but freestanding quotes not introduced by a carrier expression, unless the punctuation belongs to the quotation.
+	“Do not use while operating heavy machinery.”
+The instructions read, “Do not use while operating heavy machinery”.
+	She wondered, “Would they ever reach their goal?”
+Note: In an extract from a story or novel with direct speech in it, or in School titles or less formal P/T titles, punctuation normally is contained within the quote marks.
+Use double quotation marks (single for quotes within quotes). 
+For sentences within brackets, place the final punctuation mark inside the closing bracket. 
+As a rule of thumb, more than 30 words are block quoted; more than 150 words requires copyright permission.
+Don’t use an ellipsis before an obviously incomplete quoted sentence, whether of an in-text quote or a block quote.
+Don’t change spelling or punctuation in quoted material to conform to UniSC/Risepoint style.
+Interpolations within quotations are enclosed in square brackets.
+Where more than one consecutive paragraph of direct speech or dialogue by the same voice is quoted, remember that a close quote mark is not used at the end of each paragraph, but only at the end of that person’s speech:
+	“Australia has low levels of debt and good levels of profitability,” the economist said. “Business investment is on the rise, as are the number of very large projects.
+	“Business expectations have risen despite the impact of the drought, a weak US economy and possible war with Iraq.
+	“Indications are that the housing construction cycle will peak some time around the middle of the year.”
+Watch how you introduce a run-in quote:
+×  Ford (1995) writes that “The book is an essential introduction to art history”.
+ü Ford (1995) writes, “The book is an essential introduction to art history”.
+ü Ford (1995) writes: “The book is an essential introduction to art history”.
+ü Ford (1995) describes the book as “an essential introduction to art history”.
+In a scholarly or academic context, reference to original capitalisation is retained: 
+		Ford (1995) writes that “[t]he book is an essential introduction to art history”.
+In less formal contexts, it is permissible to change the initial cap:
+		She suggests that “the book is an essential introduction to art history”.
+Don’t use quote marks around words/phrases introduced by so-called or known as.
+4.15	Headings
+In storyboards, headings should form part of a complete hierarchy, starting at H2. Do not skip heading levels; an H2 should be followed by an H3, not an H4. (Exceptions: headings within boxes, such as “Module X learning outcomes”, “Live sessions”, “Read”, “Watch”, “Listen”, padlet “Discuss”, “Resource”, “Reflect” etc., no matter where they are placed in the hierarchy, are styled as H4 in the storyboards. These headings will be set in a specific size with or without an icon in the LMS.) 
+The following heading levels are available in the UniSC LMS:
+H2 style is reserved for page titles (i.e. the first heading underneath Page (standard) component type), whether they are numbered or unnumbered.
+H3 style is a large heading used to arrange text within the page.
+H4 style is a medium heading used to break up large chunks under an H3 heading. (It is also used for box headings of all types, as stated above.)
+UniSC storyboards should be comprised of no more than six numbered sections (e.g. Module 1.1 – Module 1.6). (The module landing page, active survey, perplexing points, workshop and module in review pages are in addition to these six sections.) Each numbered section may have one or many pages within it. When starting a new page in the middle of a numbered section, the heading hierarchy should reset, with the first heading on the page underneath Page (standard) to be styled as an H2 heading.
+Ensure same-level heads are parallel in structure wherever possible.
+Keep heads brief, informative and specific.
+Where possible, avoid stacking headings (insert at least one sentence of text between them).
+Use sentence case for headings and captions. (In cases where title case (upper and lowercase) is used, lowercase articles, coordinating conjunctions (and, but, or, for, nor), prepositions and to in the infinitive.)
+If a heading contains a colon, the first word after the colon should be set in lowercase (unless it is a proper noun). (Exceptions to this include in activity, discuss, watch and listen box headings. In these box headings, the word following the colon is given an initial cap.)
+Never use more than one colon in a heading. If an author has included two colons, either change the second colon to an en dash or recast.
+5	References and source
+5.1	Reference lists / bibliographies / in-text references
+Follow APA7 unless the course/degree uses Harvard, Oxford or otherwise. 
+Refer to UniSC’s Referencing Guides and Academic Integrity for referencing guidelines.
+Accessibility note: for online works, rather than including a URL, please link the title of the work to the work’s URL or DOI, as in the following examples (exception: YouTube videos need to be set as a URL to avoiding introducing an error in Canvas; see examples below). Examples for Harvard and APA are included below but please apply the same approach – linking from the title of the work – for all referencing styles.
+APA7 examples
+American Psychological Association. (2013). Talking with your children about stress. <Website page>
+Carey, B. (2019, March 22). Can we get better at forgetting? The New York Times. <Newspaper article>
+Ouellette, J. (2019, November 16). Physicists capture first footage of quantum knots unraveling in superfluid. Ars Technica. <blog post>
+Schulman, M. (2019, September 9). Superfans: A love story. The New Yorker. <Magazine article>
+SciShow. (2016, December 22). What is Bitcoin? How cryptocurrencies actually work [Video]. YouTube. https://www.youtube.com/watch?v=kubGCSj5y3k <YouTube video>
+Warne, R. T., Astle, M. C., & Hill, J. C. (2018). What do undergraduates learn about human intelligence? An analysis of introductory psychology textbooks. Archives of Scientific Psychology, 6(1), 32–50. <Journal article>
+Ziffer, D. (2023, July 11). Millions on a “mortgage cliff” as they roll off low-rate home loans and hit a wall of repayments. ABC News. <Webpage on a news website (i.e. a website without an associated daily or weekly newspaper). See the APA website for more info.)>
+Harvard examples
+3Blue1Brown 2015, But what is the Fourier transform? A visual introduction, online video, viewed 21 June 2023, https://www.youtube.com/watch?v=spUNpyF58BY <YouTube video>
+Keras n.d., About Keras, viewed 11 July 2023. <Website, no date>
+Minkov, M & Hofstede, G 2011, ‘The evolution of Hofstede’s doctrine’, Cross Cultural Management: An International Journal, vol. 18, no. 1, pp. 10–20, viewed 11 July 2023. <Journal article>
+World Health Organization 2016, Ambient air pollution: a global assessment of exposure and burden of disease, viewed 11 July 2023. <Website>
+5.2	Source lines
+Source lines start on a new line below figure or other art caption, or below any notes beneath a table. Figure and image source lines are centred; other source lines (videos, podcasts, activities, tables) are left-aligned.
+A source line begins with Source: with details running on from the colon.
+Source lines are set in narrative citation style in the relevant referencing style – e.g. (APA7 and Harvard styles):
+Source: Author (Year, p. XX). 
+Source: Jerrentrup et al. (2018, p. 45).
+Source: Hare and O’Neill (2000).
+The full reference details must also appear in the list of references at the end of the storyboard.
+Anything created by UniSC needs a source line, including a copyright symbol – Source: © University of the Sunshine Coast (2023).
+Note: you only need to include a copyright symbol when the source is University of the Sunshine Coast. For other sources, the licence (including copyright) details are not included; please just use the narrative citation style as stated above. That is, Source: Author (Year, p. XX).
+A final full stop is included after every note or source line, regardless of whether it is a full sentence.
+Source lines are not placed in parentheses.
+Source lines are set at least one point size smaller than the figure or table caption.
+If adapted content, use a source line but include “Adapted from” at the beginning. Licence details not required – e.g. Source: Adapted from Wallace (2004). 
+All sources must be included in the reference list.
+6	Punctuation
+Use British style for punctuating direct speech; for example, punctuation such as commas and full stops are outside quotation marks in all but freestanding quotes, unless the punctuation belongs to the quotation. In the following example a concluding full stop is not needed: 
+	“She wondered, ‘Would they ever reach their goal?’”
+Use double quotation marks (single for quotes within quotes). 
+Use full stops after any captions/labels that are full sentences. 
+If a sentence ends with a URL, add a full stop as for any other similar sentence.
+For sentences within brackets, place the final punctuation mark inside the closing bracket. 
+See section 4.14 for more examples on punctuating quotations.
+6.1	Comma
+	Serial comma
+Omit the serial comma: 
+The three Wiley divisions are secondary, tertiary and professional/trade.
+Except when one element in the series contains a conjunction:
+The three Wiley divisions are School, Higher Education, and Professional and Trade.
+Funds were allocated for equipment, salaries, and research and development.
+What is the equilibrium price, quantity, and consumer and producer surplus?
+The economic agenda includes labour market reform, public sector reform, transport and communications reform, and education reform.
+Note that in a series, and by the same logic, there is generally no comma before etc.
+Check the series verb for parallel structure. Fowler calls the following common error bastard enumeration: 
+×  The group has interests in Australia, New Zealand, New Guinea and will soon invest in Indonesia. 
+Ü The group has interests in Australia, New Zealand and New Guinea, and will soon invest in Indonesia.
+Compound sentences
+Unless the sentence is very short:
+She was angry and so was I.
+use a comma between two independent clauses joined by and or another conjunction.
+Many computers today will recognise the type of hard drive when the computer is turned on, and this “intelligence” makes computer setup much easier for the novice.
+Paired commas
+Are used around a word or phrase in apposition or providing parenthetical information. (The sentence should still parse if the word/phrase in commas is removed.)
+On July 15, 1973, they left Sydney.
+Ballarat, Victoria, would be their new home.
+Words/phrases in apposition add information to, explain or stand in the same position as the word/phrase they follow, and are set off by two commas.
+Macroeconomics, 2nd edition, is designed for Australian students.
+The US President, George W. Bush, is out to lunch.
+Restrictive (defining) appositives, which define or limit the meaning of the noun, don’t use commas.
+The poet Byron had a club foot.
+(There were and are other poets but only one current US president.)
+		The British-based retailer The Body Shop…
+(No commas, as there are many retailers based in the UK.)
+“Her sister Mary…” tells us she has more than one sister.
+“Her sister, Mary, …” indicates that Mary is her only sister. 
+Phillip Island local Anne Blythe welcomed the news.
+(No commas, since she’s not the only inhabitant of Phillip Island.)
+The director of Ansett customer services, Jim Ryan, claimed…
+defines Jim Ryan’s unique office. But commas are not needed when definite article is omitted:
+Director of Ansett customer services Jim Ryan claimed…
+Watch the placement of commas in sentences such as the following:
+A leading dietitian commented recently that, considering the junk food messages young people are bombarded with on television, it is no surprise that 30 per cent of Australian children aged between 10 and 15 are overweight.
+Again, you can remove the clause inside the commas without compromising the sense of the sentence.
+For example, namely, that is…
+Watch punctuation around for example, namely, that is, however etc. 
+If it appears within the body of a sentence and introduces an independent clause,
+precede it with a semicolon (or an em rule) and follow it with a comma:
+× I have made a number of improvements, for example, I have set up a filing system. (This is a run-on sentence.)
+ü I have made a number of improvements; for example, I have set up a filing system. 
+× The real interest rate is the interest rate minus the expected rate of inflation, that is, the rate of inflation people expect to occur.
+Ü The real interest rate is the interest rate minus the expected rate of inflation – that is, the rate of inflation people expect to occur.
+If the term introduces a list of items, precede it (but don’t follow it) with a comma:
+Several students in the class disagreed, namely Bill, Mary and Tom.
+Where it is used purely parenthetically, enclose it with commas:
+I could, for example, do what you suggest.
+Note: Never add “etc.” or “and so on” to the end of a list introduced by “for example”.
+In running text, use the abbreviations e.g. and i.e. (without a following comma) only in parentheses, labels, tables, glossaries or other space-sensitive contexts.
+Adverbial clauses/phrases
+A comma is not needed after a short introductory phrase:
+In Figure 3.10 the horizontal axis…
+In this chapter we discuss…
+In 1998 they moved to Brisbane.
+In most cases there will be…
+unless numerals could cause confusion:
+In 1998, 560 other people moved out of Brisbane.
+Adverbial clauses expressing time, and introduced by while, since or as, do not need to be followed by a comma unless clarity is compromised.
+While she was waiting she read a book.
+Commas optional
+Use of commas is often optional, the editor taking the lead from the punctuation style of the author. Examples include following conjunctive adverbs such as thus, accordingly and consequently; and in sentences that begin with adverbs, such as Fortunately, Clearly, Evidently, Initially and Finally, that qualify the whole sentence. Whether or not commas are used, a consistent style should be applied throughout the whole course. Remember that punctuation is merely a tool to aid communication. Conventions discussed throughout this guide should not be followed slavishly, especially if their application would give rise to ambiguity or awkwardness. For example, applying a minimal punctuation style to the following sentence changes its sense:
+Increasingly small business, a key Liberal constituency, believes the government has been taken advantage of by Treasury.
+In this case, a comma is inserted after “Increasingly”.
+The editor should always be sensitive to subtle shifts in meaning caused by the deletion or addition of a comma:
+Use the internet or library facilities to research this topic.
+Use the internet, or library facilities, to research this topic.
+Comma use is often a matter of editorial judgement, which should be an active process responding to the specific text rather than simply a rule check.
+Adjectival strings
+There are two techniques for identifying when commas should be included between adjectives preceding a noun.
+If you can place an “and” between the adjectives, then a comma is needed. In “a small red leather-bound book”, “ands” might be placed after the first two adjectives, so the phrase is punctuated “a small, red, leather-bound book”. In “a good red wine”, it would be inappropriate to place an “and” between “good” and “red”, so no comma is required.
+Here is another, more nuanced approach. Adjectives may be categorised as evaluative, descriptive or definitive (and are arranged in that order). When preceding a noun, commas are usually used only between adjectives of the same type:
+an elegant long-haired Burmese cat
+evaluative (elegant), descriptive (long-haired), definitive (Burmese) – so needs no commas
+a small, red, leather-bound book
+All three adjectives are descriptive, so commas are needed between them.
+Note: Never allow a comma between the subject and its verb (except as one of a pair setting off a parenthetical element).
+6.2	Colon
+	May mark a formal introduction or indicate the start of a series.
+× The three states bordering New South Wales are: South Australia, Queensland and Victoria.
+	Either delete the colon or recast the sentence:
+ü Three states border New South Wales: South Australia, Queensland and Victoria.
+A block quote that begins in mid sentence and runs on from the headword or introductory phrase does not need to be introduced by a colon, and neither does it need to open with an ellipsis:
+According to Haines (1998), 
+recent evidence suggests a need to reassess earlier research findings. Indeed, some researchers, mortified by how wrong-headed their work has turned out to be, have already taken the penitent’s path, giving away their worldly goods and adopting vows of poverty.
+Use lowercase after a colon, such as in a heading (e.g. Structures: materials under stress), even if what follows the colon is a full sentence. (Note: the exception here is Activity, Discuss, Watch and Listen titles.) Use an initial cap after a colon when used to introduce more than one sentence. Punctuation is set in the same font (e.g. bold or italic) as the word/phrase preceding it if the punctuation mark belongs to that word/phrase, but not if it belongs to the whole sentence:
+Source: (italic colon)
+but
+Who does John Howard mean when he speaks of ordinary Australians? (roman “?”)
+Never use more than one colon in a sentence or heading. If an author has included two colons, either change the second colon to an en dash or recast.
+6.3	Semicolon
+Indicates a break that requires more than a comma, less than a full stop. It can be used to unite two independent but closely related sentences: 
+Only Mary showed up to help; the others all found excuses to stay away.
+Or to introduce a slight pause within a compound sentence, usually eliminating the need for a linking conjunction:
+His offer sounded too good to be true; I didn’t believe it.
+Use before independent clauses introduced by however, nevertheless, thus, therefore, that is, namely:
+Sally offered a novel explanation; namely, that she had slept through her alarm.
+These profits are economic profits; that is, they are above and beyond investors’ ordinary return.
+Use also to separate phrases/clauses that already contain commas:
+The competition drew contestants from Geelong, in Victoria; Wollongong, in New South Wales; and Albany, in Western Australia.
+6.4	Apostrophe
+Performs two main functions: indicates possession and substitutes for omitted letters in contractions.
+Avoid in plurals:
+	1960s, MPs, NGOs, POWs, the three Rs, the Smiths, the Joneses
+except for clarity’s sake:
+	all A’s, SOS’s, do’s and don’ts, dot the i’s and cross the t’s 
+
+or you may choose to italicise single letters (p’s and q’s).
+Other than to prevent misreading, as in the above examples, reserve the apostrophe for contractions and possessives; however, do not include for false possessives such as:
+	two weeks holiday, in 30 days time, six years imprisonment
+
+where the apostrophe does not indicate ownership but rather takes the place of the possessive “of”. Another type of false possessive (nouns used adjectivally) does not require an apostrophe:
+	the Brisbane Bulldogs defender, a United States blunder 
+In names ending in “s” or the sound of “s” and requiring a possessive ending, generally add apostrophe “s” to the end of the name, whether or not the “s” is pronounced, except in the case of Latin or Greek names or names of more than one syllable ending in “es”, all of which take an apostrophe only (in Jesus’ name, Ceres’ daughter, Mars’ anger, Euripides’ plays, Menzies’ biographer).
+
+Commonly used generic terms in possessive form often don’t need an apostrophe (e.g. boys school, teachers college, drivers licence, travellers cheques, users manual). In these cases the first word is descriptive rather than possessive.
+6.5	Hyphenation
+Most compound adjectives take the following forms: 
+noun + adjective (duty-free, time-poor) – usually take hyphen before and after noun
+adjective + adjective (red-hot, icy-cold) – usually take hyphen before and after noun
+adverb + participle (well meant, highly regarded) take hyphen only before noun (but remember that -ly adverbs are not hyphenated).
+
+Examples: 
+She offered him some well-meant advice. Her advice was well meant. He is a highly regarded artist.
+
+Note, however, that any qualified or comparative adjectives generally do not take a hyphen:
+	short-term goals, but longer term results, a very well fed cat, 
+	a better fed cat, a more advanced student
+adverb + adjective (underrepresented, overtired) – are usually set solid 
+number + noun (40-hour week, three-step process) – always take hyphen.
+
+Note that abbreviated forms or symbols are not hyphenated in adjectival forms:
+	a 40-kilometre track, but a 40 km track
+A floating hyphen can be appended to either end of the shared word to avoid repeating one element of a compound adjective (e.g. pre- and post-election polls; the well-furnished and -lit room; English-writing and -speaking skills). Do not introduce floating hyphens where they are not called for (e.g. an SME is a small to medium-sized enterprise).
+Prefixes such as anti-, co-, de-, hyper-, hypo-, infra-, intra-, inter-, macro-, micro-, non-, over-, pre-, re-, semi-, sub-, un- and under- are usually set solid with the root word, requiring a hyphen only if the last letter of the prefix and the first letter of the root are the same, if the root is a proper noun, or if ambiguity could result: 
+antiwar (but anti-Taliban), codependent (but co-opt; exceptions: cooperation, coordination), intrauterine (but intra-abdominal), nonprofit (but non-national), prewar (but pre-Christmas), subtext (but sub-Saharan Africa), unhinged (but un-Australian). Also see 
+re- (section 3).
+In title (up) style, use an initial capital for both parts of a compound word only when the parts are of equal weight and the words are not normally hyphenated (Medium-sized Companies, Self-conscious Students, but Short-Story Writers, Blue–Green Test).
+Set “Short Answer Questions” and “Multiple Choice Questions” without hyphens.
+Chemical compounds should not be hyphenated when used adjectivally: carbon dioxide gas (not carbon-dioxide gas).
+Note the name forms of the following companies: Hewlett-Packard, Coles Myer, BHP Billiton, Wal-Mart, Kmart, Bi-Lo, Coca-Cola, PepsiCo, DaimlerChrysler, Daimler-Benz, GlaxoSmithKline, PricewaterhouseCoopers, Levi Straus, Mercedes-Benz, SmithKlineBeecham
+6.6	En rule
+In number spans (instead of to):
+	pages 30–45, 1986–89
+(Adopt Hart’s Rules style – e.g. 130–4, 234–8, but 312–19.)
+Used to mean to in phrases such as:
+	input–output ratio
+	May–July (but 18 May – 17 July)
+	cost–benefit ratio
+	price–earnings ratio
+	risk–return relationship
+Joins a prefix or suffix to a noun of more than one word:
+	post–Davis Cup party
+	pre–World War I vintage
+	United States–led coalition
+	Hong Kong–based company
+Used to mean and in phrases such as:
+	Liberal–National alliance
+	oil–water interface
+	Rafter–Hewitt match
+	Asia–Pacific
+	author–date system
+	Simpson–Butler (a business partnership)
+	English–French project [adj + adj] (but Anglo-French cooperation, 
+	Franco-Prussian War [prefix + adj] – note that the elements are not 
+	of parallel construction, so hyphens are used)
+In compound expressions in which at least one element is of more than one word, the en rule must be spaced, as in the date span above and:
+		the Australia – New Zealand agreement
+Use a spaced en rule for a dash. (Avoid stacking at the start or end of lines.)
+Use no more than one pair per sentence to set off parenthetical elements. If the sentence needs to set off more than one parenthetical element, use parentheses instead.
+6.7	Ellipsis
+Use spaced (with a thin space at each end that is the same as those between the points). 
+Use a 3-point ellipsis in all situations (i.e. drop the full stop when using an ellipsis at the end of a full sentence).
+6.8	Quotation marks
+Place final punctuation outside the quote marks, unless it belongs to the quote.
+Use quotation marks around:
+quoted text (except block quotes)
+the titles of articles, book chapters, stories, lectures, short poems, the titles of episodes of radio and television series, songs 
+the first mention of a technical term or a word/phrase coined or used in a specific sense
+colloquial terms used in formal text.
+Note: Don’t use in indirect speech.
+Use British style for punctuating direct speech – e.g. punctuation such as commas and full stops are set outside quotation marks in all but freestanding quotes not introduced by a carrier expression, unless the punctuation belongs to the quotation.
+	“Do not use while operating heavy machinery.”
+The instructions read, “Do not use while operating heavy machinery”.
+	She wondered, “Would they ever reach their goal?”
+Note: In an extract from a story or novel with direct speech in it, or in less formal works, punctuation normally is contained within the quote marks.
+Use double quotation marks (single for quotes within quotes). 
+Use full stops after any captions/labels that are full sentences. 
+If a sentence ends with a URL, add a full stop as for any other similar sentence.
+For sentences within brackets, place the final punctuation mark inside the closing bracket. 
+6.9	Solidus
+Avoid in running text when an en rule or recast will do the job. If it is needed (e.g. in “and/or”, use closed up on both sides, regardless of whether it is applied to more than one word on either or both sides. (Exception: for official dual place names, use a spaced solidus; e.g. truwana / Cape Barren Island [Official dual place name].) 
+Don’t use in simple fractions. Use in compound fractions only where unavoidable.
+Don’t use in year spans (the economic crisis of 1997–98, not “1997/98”).
+7	Common grammatical problems
+7.1	Parallelism
+The most familiar context of parallelism is the bulleted list. List items should always be made parallel (have a similar grammatical form):
+
+	× Preparing for manuscript initiation requires the following steps:
+Complete permissions cards.
+All art briefs should be prepared before passing to Peter.
+The new title initiation form must be filled out.
+As should the illustration checklists.
+Reword the above as follows:
+	ü Preparing for manuscript initiation requires the following steps:
+Complete permissions cards.
+Prepare all art briefs ready for passing to Peter.
+Fill out the new title initiation form.
+Prepare the illustration checklists.
+Correlative expressions (either…or, both…and, not only…but also) must be followed by the same construction.
+×  Either you should give up or try harder.
+Ü You should either give up or try harder.
+×  Either you must pay your traffic fines or go to gaol.
+Ü Either you must pay your traffic fines or you must go to gaol.
+×  Both the Senate and House of Representatives agreed to the postponement.
+Ü Both the Senate and the House of Representatives agreed to the postponement.
+×  Not only did the company cook the books, but also shredded them.
+Ü The company not only cooked the books, but it also shredded them.
+An article, preposition or verb auxiliary that applies to a series is either used before the first item or repeated before each item.
+7.2	Misplaced/dangling modifier 
+× Hissing furiously, she removed the cat from the tree.
+× Watching from the wings, the orchestra played the overture.
+× Having pitched the tents, the horses were fed and watered.
+In most cases, the misplaced modifier is less obvious, but it’s a common error and requires that the sentences be recast. (A modifier is a word, phrase or clause that adds descriptive detail to another word, phrase or clause.) Usually the problem relates to position. A word or phrase that is put next to a word it can’t possible describe (as above) is called a dangling modifier. (The three examples above are also called dangling participles; the problem in each is to identify the noun or pronoun to which the participle refers. Note that certain dangling participles have become entrenched – e.g. given that, judging by.) 
+7.3	Missing or unclear antecedent
+	× In Professor Weaver’s class, he discusses research methods.
+It may be understood that “he” refers to Professor Weaver, but it is ungrammatical, as the pronoun (“he”) must have a noun as an antecedent (not a possessive adjective, “Professor Weaver’s”). The sentence should therefore be rewritten:
+	ü In his class, Professor Weaver discusses research methods.
+In
+	× John always monopolised the conversation, which annoyed the others.
+The antecedent to “which” is not “conversation” but John’s monopolising it. Try:
+	ü John always monopolised the conversation; this habit annoyed the others.
+In
+	× Julie was accepted at Oxford, which greatly pleased her mother.
+Is Julie’s mother pleased by Oxford or Julie’s acceptance there?
+	Better: Julie’s acceptance at Oxford greatly pleased her mother.
+Sentences or independent clauses whose subject is the pronoun this are sometimes ambiguous. In
+× Industries need basic data on which to build progress. This is one purpose of the bureau.
+	The antecedent of “This” is unclear. 
+Better: Industries need basic data on which to build progress. Providing this data is one purpose of the bureau.
+7.4	Defining/non-defining clauses
+that defines, which informs.
+That is a relative pronoun used to introduce a clause that defines its antecedent (a defining clause).
+Which introduces a non-defining clause, which adds information that is not essential to understanding the meaning of the main clause. Non-defining clauses are always set off by commas. In
+The computer, which doesn’t work, is in the storeroom.
+The non-defining clause which doesn’t work adds a fact about the only computer in question. In
+The computer that doesn’t work is in the storeroom. 
+The defining clause that doesn’t work specifies which of more than one computer is in the storeroom. Again, in
+The manuscript, which was printed on pink paper, was delivered on time. (non-defining)
+the highlighted words are effectively an aside and can be removed without affecting the sense of the main clause. But in
+The manuscript that was printed on pink paper was delivered on time. (defining)
+the pink manuscript is being distinguished from other, perhaps more conventionally presented manuscripts. Remove the defining clause and essential information that defines the subject is also lost. In
+The river that flows by our house is in flood.
+That flows by our house is a defining clause essential to the meaning of the sentence; it tells us which river is being discussed. In
+The river, which overflows its banks every year, is now at a low level.
+The highlighted clause is non-defining: it adds inessential, parenthetical information about the only river under discussion.
+Note the clear distinction in meaning between the following two sentences:
+He stopped the second car that was driven by a woman.
+He stopped the second car, which was driven by a woman.
+Some style guides advocate using which for non-defining clauses but permitting either that or which in defining clauses. But retaining the distinction outlined above contributes significantly both to euphony and to clarity of expression. The principle is simple to learn and well worth applying.
+7.5	Subject–verb agreement
+With compound subjects in which a subsidiary element, linked with phrases such as “along with”, “together with” and “as well as”, is set off by commas, the verb agrees with the main subject only:
+The computer, together with a spare hard drive and a flatbed scanner, was valued at $5000.
+Twin subjects that form a single unit also take a singular verb:
+Research and development was now the company’s main focus.
+Note that the following pronouns take singular verbs:
+anyone	each	either
+every	neither	no-one
+everyone	nobody	someone
+7.6	Run-on sentences 
+Run-on sentences are grammatically incorrect.
+×  Peter cast his line at once, the fish were biting.
+×  Peter cast his line at once the fish were biting.
+Ü Peter cast his line at once; the fish were biting.
+Ü Peter cast his line at once. The fish were biting.
+7.7	Position of adverb
+When placed within a verb, an adverb follows the first auxiliary (in the example below, have), not precede it.
+× There always have been times…
+ü There have always been times…
+7.8	“Only”
+Consider the versatility of a word like only, and the way in which its position determines its meaning: 
+Only she said that she loved me.
+She only said that she loved me.
+She said only that she loved me.
+She said that only she loved me.
+She said that she only loved me.
+She said that she loved only me.
+She said that she loved me only.
+Writers are frequently careless about placing this adverb, which normally should immediately precede the word or phrase it qualifies.
+7.9	Split infinitives
+should be avoided where unnecessary (where the effect is awkward or stilted); however, sometimes they are not easily circumvented and indeed are necessary for clarity. In the following examples:
+It is difficult for us to adequately express our gratitude.
+We managed to just miss the tree.
+The company expected to at least break even in the next quarter.
+Moving the adverb would result in a more awkward construction.
+7.10	Absolutes
+The following absolutes and assorted adjectives should not be qualified (by more, less, very, rather, somewhat etc.):
+absolute
+basic
+complete
+contemporary
+convinced
+devoid
+empty
+entire
+equal
+essential
+eternal
+fatal
+final
+full
+fundamental
+harmless
+ideal
+impossible
+incomparable
+inevitable
+inferior
+infinite
+innocuous
+invaluable
+main
+meaningless
+mortal
+obvious
+omnipotent
+perfect
+possible
+preliminary
+primary
+principal
+pure
+rife
+simultaneous
+sufficient
+sure
+torn
+total
+unanimous
+undeniable
+unique
+universal
+vital
+whole
+worthless
+7.11	Active/passive
+The active voice is generally stronger than the passive. Academic writers are particularly prone to overuse of the passive voice, often in the (mistaken) belief that, along with the expurgation of personal pronouns, using the passive lends greater objectivity and authority to their writing. The passive has many disadvantages: it tends to be wordier, less direct and less vigorous than the active:
+× The elimination of wordy constructions by writers is a desirable objective.
+Is an admirable, if poorly rendered, recommendation.
+Better: Writers should cut out wordy constructions.
+Or: Writers should avoid unnecessary wordiness.
+In some contexts a passive construction is appropriate – for instance when the acted upon (or object) is more important than the actor (or nominal subject):
+The computer had been designed to fulfil the needs of the accounts department.
+Here it is the computer that is being discussed; the designer is irrelevant in the context. So passive constructions are not in themselves a problem – only their misuse or overuse.
+7.12	Subjunctive
+The subjunctive mood (which traditionally expresses an improbable condition) has largely fallen out of use in modern English. It survives in three main forms:
+in certain stock phrases and idioms (e.g. as it were, so be it, be that as it may, far be it from me, come what may)
+in expressions involving hypothetical conditions, such as indicating a wish for the impossible (e.g. “If I were you…” or “If the moon were made of cheese…”). In this form, use the indicative where the stated wish is possible (e.g. “If my office was tidier, I would be able to find those proofs.”).
+following verbs of request or command:
+	The White House demands that the world follow US dictates.
+	The lecturer suggested she remain seated while delivering her presentation. 
+7.13	Possessive with a gerund
+Personal pronouns and nouns used with a gerund usually take the possessive form:
+She felt ambivalent about his leaving.
+Australia Post is a monopoly as a result of the government’s granting it an exclusive licence.
+This construction is slowly dropping out of common usage, yet it still often clarifies expression. The possessive may be dropped if the noun or pronoun is followed by a modifier:
+They worried about the children [not children’s] not having enough to eat.
+Some nouns and pronouns simply resist the possessive form:
+The odds of that [not that’s] occurring are one in ten.
+7.14	Prepositions taken by selected verbs, nouns, adjectives
+absolve (from)
+abut (against) (on)
+accede (to)
+acquiesce (in) (to)
+adept (at) (in)
+admit (of) (to)
+agree (on) (a point); agree (with) (a proposal) 
+aim (at) (not for)
+analogy (between) (with)
+blend (with) (not into)
+careful (of) (not with)
+centre (on) (not around)
+cognisant (of)
+compare (to) (to show likenesses); compare (with) (to contrast)
+comply (with)
+confer (on) (with)
+conform (to)
+conversant (with)
+deficient (in)
+dissociate (from)
+embarrassed (by) (not at)
+emigrate (from)
+end (with) (not by)
+emigrate (from)
+excerpt (from)
+hanker (after)
+identical (with)
+immigrate (to)
+immune (to) (not from)
+incorporate (in)
+independent (of)
+inflict (upon) (on)
+innate (in)
+in respect (of) (not to)
+in search (of) (not for)
+instil (into)
+judge (by) (not on)
+knowledge (of) (not on)
+merge (with) (not into)
+oblivious (of) (not to)
+prevail (against)
+preventive (of)
+protest (against) (not at)
+receptive (of) (not to)
+relations (with) (not towards)
+responsible (for) (something); responsible (to) (someone)
+sensible (of) (not to)
+sensitive (to) (not of)
+sparing (of) (not with)
+suffer (from) (not with)
+theorise (about)
+unconscious (of)
+warn (against) (not of)
+with respect (to)
+assist [her] in doing, not “assist [her] to do”
+continue by [saying], not “continue to [say]”
+write from impulse, not “on impulse”
+8	Clarity and conciseness
+8.1	Smothered verbs
+	Use simple, concise forms whenever possible:
+act, not “take action”
+appeared, not “put in an appearance”
+approach, not “make an approach to”
+assume, not “make the assumption that”
+consider, not “give consideration to”
+guide, not “provide guidance for”
+improve, not “affect an improvement on”
+investigate, not “make an investigation into”
+need, not “have a need for”
+provide for, not “make provision for”
+refer to, not “make reference to”
+stated, not “gave a statement saying”
+study, not “make a study of”
+8.2	Tautology/redundancy
+may refer to a long passage, a sentence or a phrase. Consider the following list (the italic words are redundant):
+adequate enough
+and moreover
+and so
+appear to be
+appointed to the post of
+assemble together
+as and when
+as to whether
+as yet
+basic foundation
+basic fundamental
+blue in colour
+both alike
+but nevertheless
+classified into groups
+climb up
+connect up/together
+consensus of opinion
+cooperate together
+depreciated in value
+divide up
+doctorate degree
+each and every
+editor by occupation
+equally as
+estimate at about
+every now and then
+face up to
+few in number
+final outcome
+first priority
+follow after
+free gift
+future plans
+gather up/together
+grateful thanks
+in the first instance
+invited guest
+join together
+last of all
+made out of
+main protagonist
+major breakthrough
+may possibly
+mutual cooperation
+new innovation
+old adage
+opening gambit
+original source
+over with
+passing fad
+past history
+penetrate into
+period of time
+picture in my mind
+PIN number
+plan ahead
+pre-plan
+reason…because
+reason why
+revert back
+root cause
+self-confessed
+serious crisis
+skirt around
+strike action
+surrounding circumstances
+thinking to herself
+temporary respite
+termed as
+true facts
+undergraduate student
+until such time as
+usual custom
+violent explosion
+weather conditions
+8.3	Pretentious expression
+	Instead of	try
+adumbrate	outline, sketch
+advise	tell
+ameliorate	improve
+apprise	inform
+assist	help
+at this point in time	now
+be cognisant of	know
+categorise	classify
+commence	begin
+contemporaneously	at the same time
+conversant with	understand, familiar with
+converse	talk
+demonstrate	show
+desire	wish
+endeavour	try
+finalise	complete
+for the most part	mostly
+having reference to	about
+interpose no objection	do not object
+in short supply	scarce
+in the main	mostly
+in the majority of instances	most often
+locate	find
+make a major contribution to	do much to
+persons	people
+predominantly	mainly
+prior to	before
+purchase	buy
+serve the purpose of	serve (as, to)
+subsequent to	after
+8.4	Other circumlocutions
+Instead of	try
+accordingly	so
+adjacent to	next to
+advantageous	helpful
+afford an opportunity	let, allow
+ahead of schedule	early
+a large proportion of	many
+ameliorate	improve
+a number of	some
+a percentage of 	some
+approximately	about
+as a means of	to
+as a result of	because
+at a later date	later
+at the present time	now
+at this point in time	now
+because of the fact that	because
+by means of	by
+by the name of 	named
+consequently	so
+due to the fact that	because
+during the time that	while
+enumerate	count
+evidenced	showed
+expedite	speed up
+facilitate	help
+finalise	complete
+for a period of	for
+for the purpose of	to, for
+function	act
+has the ability to	can
+impacted on	affected
+implement	carry out
+in addition	also, too
+in advance of	before
+in an effort to	to
+in a timely manner	promptly
+in close proximity to	near
+in conjunction with	with
+in regard to 	about
+in the course of	during
+in the event that	if
+in the near future 	soon
+in the neighbourhood of	near
+in this day and age 	today
+is in possession of	has
+is of the opinion that	believes
+limitations	limits
+locate	find
+magnitude	size
+methodology	method
+numerous	many
+on a regular basis	regularly
+on a daily basis	daily
+operational	working
+owing to the fact that	because
+pertaining to	about
+prioritise	rank
+recapitulate	sum up
+regarding	about
+requirement	need
+render assistance to	help
+subsequent	next
+subsequent to 	after
+subsequently	later
+take action	act
+therefore	so
+terminate	end
+timely 	prompt
+transmit	send
+utilise, utilisation	use
+with reference to	about
+with the exception of	except for
+with the knowledge that	knowing that
+“In the case of some instances in spite of the fact that all things considered and after all is said and done as a matter of fact along these lines by the same token after due consideration it goes without saying in no uncertain terms in this day and age in the final analysis all else being equal.”
+9	Avoiding discriminatory language
+A person’s sex, ethnicity, nationality, religion, age, sexual orientation, or physical or mental characteristics should generally not be noted unless pertinent to the discussion.
+Sexual stereotyping
+To avoid sexual stereotyping: 
+don’t use suffixes such as -ess, -ette, -trix
+recast sentences to cut out pronouns 
+use “they” and “their” (not he or she)
+use gender switching. 
+Avoid stereotyping sex roles (“housewife/mother”, “breadwinner/father”). Avoid sex-specific terminology in generic context. For example, use: 
+actor 
+ancestors
+businessperson(people)
+chair 
+executives 
+firefighter 
+flight attendant
+heir 
+host 
+humanity
+person
+police officer 
+salesperson 
+spokesperson 
+supervisor 
+synthetic
+waiter 
+web manager, not “web master”
+humankind or humanity, not “mankind”
+human resources, workers, workforce, employees, staff, personnel, not “manpower”
+average or ordinary person, not “man in the street”
+fair or sporting, not “sportsmanlike”
+Indigenous Australians
+Aboriginal and Torres Strait Islander peoples/Australians is the most comprehensive descriptor. NOTE: Do not use both unless both groups are meant.
+Aboriginal Australian/s
+Aboriginal people/s 
+Aboriginal/s (n, adj) – generally avoid Aboriginal as a noun.
+First Nations
+Torres Strait Islander/s (do not abbreviate to Islander)
+Indigenous (uppercase when referring to first Australians or first New Zealanders; lowercase when referring to other countries or a group of countries including other countries)
+Local names: Koori (NSW), Koori/Koorie (Vic.), Nunga (SA), Nyungar/Nyoongah (southwest WA), Anangu (Central Aus), Murri (Qld), Yolngu (Arnhem Land).
+Other ethnicities
+Avoid “race” where possible – use ethnic background, ethnicity.
+Avoid “ethnics”, “ethnic Australians” (meaningless).
+Use given name rather than the culturally restricted “first name” or “Christian name”.
+Avoid value-laden terms such as “boatpeople”, which have negative connotations and tell us little about people’s background.
+Native American, not “American Indian”
+First Nations (people) (Canada)
+Maori (sing. and plural), the tangatawhenua (people of the land) of Aotearoa (NZ), Pakeha (sing. and plural) (white NZers)
+Inuit, not “Eskimo”
+African American (n), African-American (adj)
+Class
+Avoid “lower class” – use lower socioeconomic or economically disadvantaged group; in specific political contexts, underclass. 
+Age
+Use retired or elderly rather than “old people”; seniors is acceptable when there is no possibility of confusion.
+Disability
+Use person with a disability, not “disabled”; disabilities, not “handicaps”.
+Person with a vision impairment is more inclusive than “blind”; person with a hearing impairment is more inclusive than “deaf” (better in both cases unless impairment is total, and this is relevant).

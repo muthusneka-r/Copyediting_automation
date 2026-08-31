@@ -1,10 +1,21 @@
 import re
 import uuid
+import logging
 from typing import List, Dict, Any, Tuple, Optional, Set
 import json
 import time
 from journal_engine.rules.engine import RuleResult
 from journal_engine.dom import Paragraph
+
+logger = logging.getLogger(__name__)
+
+
+try:
+    from google import genai
+    from google.genai import types as genai_types
+except ImportError:
+    genai = None
+    genai_types = None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -73,14 +84,56 @@ _ISE_IZE_EXCEPTIONS: Set[str] = {
     "televise", "surprise",
 }
 
+# The complete list of validated JSD/Oxford exception stems (which must always be -ise)
+_ISE_EXCEPTION_STEMS: Set[str] = {
+    "advertise", "advise", "apprise", "arise", "chastise", "circumcise",
+    "comprise", "compromise", "demise", "despise", "devise", "disguise",
+    "enterprise", "excise", "exercise", "exorcise", "franchise", "improvise",
+    "incise", "premise", "promise", "revise", "supervise", "surmise",
+    "televise", "surprise", "expertise", "mortise", "treatise"
+}
+
+def get_base_ise_ize(word: str) -> str:
+    w = word.lower()
+    # Remove common inflections to get the base form ending in ise/ize/yse/yze
+    if w.endswith("isations") or w.endswith("izations"):
+        return w[:-8] + "ise"
+    if w.endswith("isation") or w.endswith("ization"):
+        return w[:-7] + "ise"
+    if w.endswith("isements") or w.endswith("izements"):
+        return w[:-8] + "ise"
+    if w.endswith("isement") or w.endswith("izement"):
+        return w[:-7] + "ise"
+    if w.endswith("ising") or w.endswith("izing"):
+        return w[:-5] + "ise"
+    if w.endswith("ised") or w.endswith("ized"):
+        return w[:-4] + "ise"
+    if w.endswith("ises") or w.endswith("izes"):
+        return w[:-4] + "ise"
+    if w.endswith("ise") or w.endswith("ize"):
+        return w[:-3] + "ise"
+        
+    if w.endswith("ysations") or w.endswith("yzations"):
+        return w[:-8] + "yse"
+    if w.endswith("ysation") or w.endswith("yzation"):
+        return w[:-7] + "yse"
+    if w.endswith("ysing") or w.endswith("yzing"):
+        return w[:-5] + "yse"
+    if w.endswith("ysed") or w.endswith("yzed"):
+        return w[:-4] + "yse"
+    if w.endswith("yses") or w.endswith("yzes"):
+        return w[:-4] + "yse"
+    if w.endswith("yse") or w.endswith("yze"):
+        return w[:-3] + "yse"
+    return w
+
+
 # Suffix-level regex rules (applied AFTER explicit word lookups)
 _UK_SUFFIX_RULES: List[Tuple[re.Pattern, str, str]] = [
-    # -ise → -ize  (UK → US)  — catches words not in explicit dict
+    # -ise → -ize  (UK → US)
     (re.compile(r'\b(\w+?)ise\b', re.IGNORECASE), r'\1ize', "ise→ize"),
     # -yse → -yze
     (re.compile(r'\b(\w+?)yse\b', re.IGNORECASE), r'\1yze', "yse→yze"),
-    # -our → -or  (already covered by explicit dict but suffix catches plurals/inflections)
-    # Skipped — too many false positives (your, hour, flour, pour, tour, sour, pour…)
 ]
 
 _US_SUFFIX_RULES: List[Tuple[re.Pattern, str, str]] = [
@@ -88,6 +141,14 @@ _US_SUFFIX_RULES: List[Tuple[re.Pattern, str, str]] = [
     (re.compile(r'\b(\w+?)ize\b', re.IGNORECASE), r'\1ise', "ize→ise"),
     # -yze → -yse
     (re.compile(r'\b(\w+?)yze\b', re.IGNORECASE), r'\1yse', "yze→yse"),
+]
+
+# Oxford Spelling (UK spelling 'z') rules for JSD Journal
+_OXFORD_SUFFIX_RULES: List[Tuple[re.Pattern, str, str]] = [
+    # -ise → -ize (UK/US -ise → -ize)
+    (re.compile(r'\b(\w+?)ise\b', re.IGNORECASE), r'\1ize', "ise→ize"),
+    # -yse → -yze (JSD uses analyze, paralyze)
+    (re.compile(r'\b(\w+?)yse\b', re.IGNORECASE), r'\1yze', "yse→yze"),
 ]
 
 
@@ -98,32 +159,115 @@ class SpellingHandler(BaseHandler):
         config: Dict[str, Any],
         protected_words: List[str],
         vocabulary_config: Optional[Dict[str, Any]] = None,
+        profile: Optional[Dict[str, Any]] = None,
+        llm_handler: Optional['GeminiLLMHandler'] = None,
     ):
         super().__init__(target_language, config)
         self.protected_words: Set[str] = set(w.lower() for w in protected_words)
+        self.llm_handler = llm_handler
 
-        # Explicit word mappings from spelling.json
-        src_key = "us_to_uk" if self.target_language in ("uk", "au") else "uk_to_us"
-        self.mappings: Dict[str, str] = self.config.get(src_key, {})
+        # Load semantic ambiguous words
+        import os
+        config_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "..", "configs", "language")
+        self.ambiguous_words = set()
+        try:
+            with open(os.path.join(config_dir, "semantic_ambiguous.json"), "r", encoding="utf-8") as f:
+                data = json.load(f)
+                self.ambiguous_words = set(data.get("ambiguous_words", []))
+        except Exception:
+            self.ambiguous_words = {"check", "checks", "cheque", "cheques"}
 
-        # Vocabulary mappings from vocabulary_rules.json (dialect differences)
-        voc_key = "us_to_uk" if self.target_language in ("uk", "au") else "uk_to_us"
-        self.vocabulary: Dict[str, str] = (vocabulary_config or {}).get(voc_key, {})
+        profile_lang = (profile or {}).get("language_variant", self.target_language).lower()
+        is_jsd = (profile or {}).get("publisher") == "JSD Journal"
+        self.is_oxford = "oxford" in profile_lang or is_jsd
+        self.is_au = "au" in profile_lang
+        self.is_uk = "gb" in profile_lang or "uk" in profile_lang or self.is_oxford
+        self.is_us = "us" in profile_lang
+
+        if self.is_oxford or self.is_uk or self.is_au:
+            src_key = "us_to_uk"
+            voc_key = "us_to_uk"
+        else:
+            src_key = "uk_to_us"
+            voc_key = "uk_to_us"
+
+        # Load explicit mappings from config
+        self.mappings: Dict[str, str] = {}
+        for k, v in self.config.get(src_key, {}).items():
+            self.mappings[k] = v
+
+        self.vocabulary: Dict[str, str] = {}
+        for k, v in (vocabulary_config or {}).get(voc_key, {}).items():
+            self.vocabulary[k] = v
+
+        # For Oxford spelling (JSD), adjust mappings to support -ize/-yze but preserve general UK spellings
+        if self.is_oxford:
+            def is_ize_variant(uk_word: str, us_word: str) -> bool:
+                return us_word.replace('iz', 'is').replace('yz', 'ys') == uk_word
+
+            # 1. Remove any mappings that convert -ize to -ise (like organize -> organise or organizational -> organisational)
+            keys_to_remove = []
+            for k, v in self.mappings.items():
+                k_l = k.lower()
+                v_l = v.lower()
+                if is_ize_variant(v_l, k_l):
+                    keys_to_remove.append(k)
+            for k in keys_to_remove:
+                self.mappings.pop(k, None)
+
+            # 2. Add mappings that convert -ise to -ize and -yse to -yze (like organise -> organize or organisational -> organizational)
+            for k, v in self.config.get("uk_to_us", {}).items():
+                k_l = k.lower()
+                v_l = v.lower()
+                if is_ize_variant(k_l, v_l):
+                    base_form = get_base_ise_ize(k_l)
+                    if base_form not in _ISE_EXCEPTION_STEMS:
+                        self.mappings[k] = v
 
         # Precompile one pattern per word for performance
         self._compiled: List[Tuple[re.Pattern, str, str]] = []  # (pattern, replacement, source)
-        for src, tgt in {**self.mappings, **self.vocabulary}.items():
+        
+        # Load publisher-specific vocabulary if available
+        publisher_name = (profile or {}).get("publisher", "").lower()
+        if "unisc" in publisher_name or "risepoint" in publisher_name:
+            import os, json
+            config_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "..", "configs", "language")
+            unisc_vocab_path = os.path.join(config_dir, "unisc_vocabulary.json")
+            if os.path.exists(unisc_vocab_path):
+                try:
+                    with open(unisc_vocab_path, "r", encoding="utf-8") as f:
+                        unisc_data = json.load(f)
+                        unisc_mappings = unisc_data.get("unisc", {})
+                        unisc_protected = unisc_data.get("protected_words", [])
+                        
+                        # Publisher mappings override everything
+                        self.vocabulary.update(unisc_mappings)
+                        # Add publisher protected words
+                        for w in unisc_protected:
+                            self.protected_words.add(w.lower())
+                except Exception as e:
+                    logger.error(f"Failed to load unisc_vocabulary.json: {e}")
+
+        # Combine all mappings
+        combined_mappings = {**self.mappings, **self.vocabulary}
+        for src, tgt in combined_mappings.items():
             if src.lower() not in self.protected_words:
                 pat = re.compile(r'\b' + re.escape(src) + r'\b', re.IGNORECASE)
-                self._compiled.append((pat, tgt, "explicit"))
+                self._compiled.append((pat, tgt, src))
 
-        # Suffix rules — only used when explicit dict didn't already catch the word
-        self._suffix_rules = _UK_SUFFIX_RULES if self.target_language == "us" else _US_SUFFIX_RULES
+        # Suffix rules completely disabled to prevent generic suffix heuristics
+        self._suffix_rules = []
 
         # Build a quick set of known source words for suffix-rule exclusion
         self._known_sources: Set[str] = set(k.lower() for k in self.mappings)
 
-    def _make_result(self, original: str, corrected: str, rule_id: str = "LANG_SPELLING") -> RuleResult:
+        try:
+            from spellchecker import SpellChecker
+            self.spell_checker = SpellChecker(language="en")
+        except ImportError:
+            self.spell_checker = None
+
+    def _make_result(self, original: str, corrected: str, rule_id: str = "LANG_SPELLING", char_start: int = -1, char_end: int = -1) -> RuleResult:
         return RuleResult(
             rule_id=rule_id,
             status="Auto-fixed",
@@ -133,6 +277,8 @@ class SpellingHandler(BaseHandler):
             fix_id=str(uuid.uuid4()),
             category="Spelling",
             severity="Warning",
+            char_start=char_start,
+            char_end=char_end
         )
 
     def apply(
@@ -145,8 +291,13 @@ class SpellingHandler(BaseHandler):
         new_text = text
         protected_spans = _build_protected_spans(para)
 
+        is_oxford = self.is_oxford
+        is_au = self.is_au
+        is_uk = self.is_uk
+        is_us = self.is_us
+
         # ── Phase 1: Explicit word-level replacements ──────────────────────
-        for pattern, replacement, _ in self._compiled:
+        for pattern, replacement, src in self._compiled:
             matches = list(pattern.finditer(new_text))
             if not matches:
                 continue
@@ -157,64 +308,88 @@ class SpellingHandler(BaseHandler):
             if not unprotected:
                 continue
 
+            is_ambiguous = src.lower() in self.ambiguous_words
+
             for m in unprotected:
-                corrected_word = _preserve_case(m.group(0), replacement)
-                results.append(self._make_result(m.group(0), corrected_word))
+                original_word = m.group(0)
+                corrected_word = _preserve_case(original_word, replacement)
+                
+                if is_ambiguous:
+                    if self.llm_handler:
+                        # Extract context around the match
+                        ctx_start = max(0, m.start() - 100)
+                        ctx_end = min(len(new_text), m.end() + 100)
+                        context_sentence = new_text[ctx_start:ctx_end]
+                        
+                        decision_dict = self.llm_handler.validate_semantic_variant(
+                            original_word, corrected_word, context_sentence
+                        )
+                        decision = decision_dict.get("decision", "MANUAL_REVIEW")
+                        
+                        if decision == "KEEP":
+                            continue
+                        elif decision == "MANUAL_REVIEW":
+                            res = self._make_result(original_word, corrected_word, char_start=m.start(), char_end=m.end())
+                            res.status = "Fail"
+                            res.message = f"Ambiguous context for '{original_word}'. Manual review required before replacing with '{corrected_word}'. Reason: {decision_dict.get('reason', '')}"
+                            res.accepted = False
+                            results.append(res)
+                            continue
+                        elif decision == "SUGGEST":
+                            # Only allow the suggestion if it matches our deterministic dictionary mapping
+                            if decision_dict.get("replacement", corrected_word).lower() == corrected_word.lower():
+                                results.append(self._make_result(original_word, corrected_word, char_start=m.start(), char_end=m.end()))
+                            else:
+                                continue
+                    else:
+                        res = self._make_result(original_word, corrected_word, char_start=m.start(), char_end=m.end())
+                        res.status = "Fail"
+                        res.message = f"Ambiguous context for '{original_word}'. Manual review required (Gemini API not configured)."
+                        res.accepted = False
+                        results.append(res)
+                        continue
+                else:
+                    results.append(self._make_result(original_word, corrected_word, char_start=m.start(), char_end=m.end()))
 
             if not dry_run:
-                def _replacer(m, _r=replacement):
-                    if _span_is_protected(m.start(), m.end(), protected_spans):
-                        return m.group(0)
-                    return _preserve_case(m.group(0), _r)
-                new_text = pattern.sub(_replacer, new_text)
+                if is_ambiguous:
+                    # We replace occurrences that were marked as "Auto-fixed"
+                    auto_fixed_spans = [
+                        (r.char_start, r.char_end, r.corrected) 
+                        for r in results 
+                        if r.status == "Auto-fixed" and r.original.lower() == src.lower()
+                        and r.char_start >= 0 and r.char_end >= 0
+                    ]
+                    # We can't safely use pattern.sub if we have mixed decisions.
+                    auto_fixed_spans.sort(key=lambda x: x[0], reverse=True)
+                    for start_idx, end_idx, corr in auto_fixed_spans:
+                        new_text = new_text[:start_idx] + corr + new_text[end_idx:]
+                else:
+                    def _replacer(m, _r=replacement):
+                        if _span_is_protected(m.start(), m.end(), protected_spans):
+                            return m.group(0)
+                        return _preserve_case(m.group(0), _r)
+                    new_text = pattern.sub(_replacer, new_text)
 
-        # ── Phase 2: Suffix-based rules (catch words not in explicit dict) ──
-        # We track which surface words were already fixed in Phase 1.
-        already_fixed: Set[str] = {r.original.lower() for r in results}
-
-        for suffix_pat, suffix_repl, suffix_desc in self._suffix_rules:
-            for m in suffix_pat.finditer(new_text):
-                word = m.group(0)
-                word_lower = word.lower()
-
-                # Skip if already fixed explicitly
-                if word_lower in already_fixed:
-                    continue
-                # Skip protected spans
-                if _span_is_protected(m.start(), m.end(), protected_spans):
-                    continue
-                # Skip -ise words that are mandatory -ise in all varieties
-                if word_lower in _ISE_IZE_EXCEPTIONS:
-                    continue
-                # Skip words that are themselves the correct target-language form
-                if word_lower in self._known_sources:
-                    continue
-
-                proposed = suffix_pat.sub(suffix_repl, word)
-                if proposed.lower() != word_lower:
-                    corrected_word = _preserve_case(word, proposed.lower())
-                    results.append(self._make_result(word, corrected_word, "LANG_SPELLING_SUFFIX"))
-                    already_fixed.add(word_lower)
-
-        # Apply suffix fixes to new_text if in live mode
-        if not dry_run and any(r.rule_id == "LANG_SPELLING_SUFFIX" for r in results):
-            suffix_fixes = {r.original.lower(): r.corrected for r in results if r.rule_id == "LANG_SPELLING_SUFFIX"}
-
-            def _suffix_replacer_factory(spans):
-                def _suffix_replacer(m):
-                    w = m.group(0)
-                    wl = w.lower()
-                    if _span_is_protected(m.start(), m.end(), spans):
-                        return w
-                    if wl in _ISE_IZE_EXCEPTIONS:
-                        return w
-                    if wl in suffix_fixes:
-                        return _preserve_case(w, suffix_fixes[wl])
-                    return w
-                return _suffix_replacer
-
-            for suffix_pat, suffix_repl, _ in self._suffix_rules:
-                new_text = suffix_pat.sub(_suffix_replacer_factory(protected_spans), new_text)
+        # ── Phase 2: Suffix-based rules — INTENTIONALLY ABSENT ──────────────
+        #
+        # Regional spelling corrections are determined ONLY by the explicit
+        # source→target mappings loaded from spelling.json for the active
+        # profile (Phase 1 above).  Generic suffix synthesis (ise↔ize,
+        # yse↔yze string replacement) has been removed because it produces
+        # false variants for words such as:
+        #   precise  → precize   (WRONG — not a valid word)
+        #   expertise → expertize (WRONG — not a valid word)
+        #
+        # If a word has no explicit mapping for the active profile, no
+        # regional spelling suggestion is generated.  The correct fix for
+        # a missing word is to add it to spelling.json, not to introduce
+        # a generic heuristic.
+        #
+        # self._suffix_rules is kept empty (set in __init__) so that this
+        # loop is a no-op even if code is added around it in future.
+        for _suffix_pat, _suffix_desc in self._suffix_rules:  # always empty
+            pass  # pragma: no cover
 
         return new_text, results
 
@@ -228,27 +403,64 @@ class GeneralSpellChecker(BaseHandler):
     Uses pyspellchecker to find genuine misspellings that are neither UK nor US
     variants of each other — e.g. 'recieve', 'accomodate', 'occured', 'teh'.
     Falls back silently if pyspellchecker is not installed.
+
+    To avoid false positives, the checker pre-loads ALL words from both sides
+    of both mapping directions in spelling.json.  This means every valid UK,
+    US, and AU variant is treated as a known word, preventing false flags such
+    as 'organisational → organizational' or 'specialised → specialized'.
+    All-uppercase tokens (acronyms such as UNESCO, WHO, NATO) are skipped
+    entirely before being sent to pyspellchecker.
     """
 
-    def __init__(self, target_language: str, protected_words: List[str]):
+    def __init__(
+        self,
+        target_language: str,
+        protected_words: List[str],
+        spelling_config: Optional[Dict[str, Any]] = None,
+    ):
         super().__init__(target_language, {})
         self.protected_words: Set[str] = set(w.lower() for w in protected_words)
-        lang_code = "en" if target_language == "uk" else "en"
+        lang_code = "en"
         try:
             from spellchecker import SpellChecker
             self.checker = SpellChecker(language=lang_code, distance=1)
-            # Teach the checker about valid UK/US variants so it doesn't
-            # flag them as errors (they are handled by SpellingHandler).
-            self.checker.word_frequency.load_words([
-                "colour", "colour", "favour", "labour", "behaviour", "centre",
-                "metre", "litre", "travelled", "modelled", "jewellery",
-                "defence", "offence", "licence", "programme", "catalogue",
-                "organise", "realise", "analyse", "emphasise", "recognise",
-                "color", "favor", "labor", "behavior", "center", "meter",
-                "liter", "traveled", "modeled", "jewelry", "defense",
-                "offense", "license", "program", "catalog", "organize",
-                "realize", "analyze", "emphasize", "recognize",
-            ])
+
+            # Build the comprehensive set of valid regional words to teach the
+            # checker.  We pull every key and every value from both mapping
+            # directions in spelling.json so that valid UK, US, and AU variants
+            # are never marked as unknown by pyspellchecker.
+            #
+            # Why this is necessary: pyspellchecker ships with an American
+            # English corpus.  UK/AU forms such as 'organisational', 'colour',
+            # 'specialised' are absent or rare in that corpus, causing
+            # pyspellchecker to flag them as misspelled and suggest their US
+            # equivalents (e.g. 'organisational → organizational').  Teaching
+            # the checker about these words is the correct fix; adding them as
+            # individual exceptions would create an ever-growing patch list.
+            regional_words: List[str] = []
+            if spelling_config:
+                for section in ("uk_to_us", "us_to_uk"):
+                    mapping = spelling_config.get(section, {})
+                    for src, tgt in mapping.items():
+                        regional_words.append(src.lower())
+                        regional_words.append(tgt.lower())
+            else:
+                # Minimal hardcoded fallback (kept for backward compatibility
+                # when spelling_config is not supplied).
+                regional_words = [
+                    "colour", "favour", "labour", "behaviour", "centre",
+                    "metre", "litre", "travelled", "modelled", "jewellery",
+                    "defence", "offence", "licence", "programme", "catalogue",
+                    "organise", "realise", "analyse", "emphasise", "recognise",
+                    "color", "favor", "labor", "behavior", "center", "meter",
+                    "liter", "traveled", "modeled", "jewelry", "defense",
+                    "offense", "license", "program", "catalog", "organize",
+                    "realize", "analyze", "emphasize", "recognize",
+                ]
+
+            if regional_words:
+                self.checker.word_frequency.load_words(regional_words)
+
         except Exception as e:
             print(f"GeneralSpellChecker disabled: {e}")
             self.checker = None
@@ -274,10 +486,18 @@ class GeneralSpellChecker(BaseHandler):
         for m in word_pattern.finditer(text):
             if _span_is_protected(m.start(), m.end(), protected_spans):
                 continue
-            w = m.group(0).lower()
+            word_raw = m.group(0)
+            # GUARD: Skip all-uppercase tokens.  These are acronyms, initialisms,
+            # or abbreviations (UNESCO, WHO, NATO, UNDP, AIDS …).  pyspellchecker
+            # lowercases them before lookup and will suggest wrong corrections
+            # because acronyms are rarely in its corpus.  Regional spelling
+            # of acronyms is not within scope of GeneralSpellChecker.
+            if word_raw.isupper():
+                continue
+            w = word_raw.lower()
             if w in self.protected_words:
                 continue
-            words_to_check.append(m.group(0))
+            words_to_check.append(word_raw)
 
         if not words_to_check:
             return text, []
@@ -296,6 +516,14 @@ class GeneralSpellChecker(BaseHandler):
                 continue
             correction = self.checker.correction(word.lower())
             if correction and correction != word.lower():
+                # GUARD: Only surface the correction if it is a confirmed known
+                # word in pyspellchecker's frequency dictionary.  correction()
+                # can return a candidate that was chosen by edit-distance alone
+                # and is not itself a real word.  Uncertain → no suggestion.
+                # No frequency threshold is applied: rare but valid academic
+                # words must not be rejected because of low corpus frequency.
+                if correction not in self.checker.word_frequency:
+                    continue
                 corrected = _preserve_case(word, correction)
                 results.append(RuleResult(
                     rule_id="LANG_TYPO",
@@ -306,6 +534,8 @@ class GeneralSpellChecker(BaseHandler):
                     fix_id=str(uuid.uuid4()),
                     category="Spelling",
                     severity="Error",
+                    char_start=m.start(),
+                    char_end=m.end()
                 ))
 
         if not dry_run and results:
@@ -327,13 +557,15 @@ class GeneralSpellChecker(BaseHandler):
 class GrammarHandler(BaseHandler):
     def __init__(self, target_language: str, config: Dict[str, Any]):
         super().__init__(target_language, config)
-        if self.target_language == "au":
-            lang_code = "en-AU"
-        elif self.target_language == "uk":
-            lang_code = "en-GB"
-        else:
-            lang_code = "en-US"
         try:
+            # Map internal engine codes to language_tool_python codes
+            tl = target_language.lower()
+            if "uk" in tl or "gb" in tl or "oxford" in tl:
+                lang_code = "en-GB"
+            elif "au" in tl or "macquarie" in tl:
+                lang_code = "en-AU"
+            else:
+                lang_code = "en-US"
             import language_tool_python
             self.tool = language_tool_python.LanguageTool(lang_code)
         except Exception as e:
@@ -377,6 +609,8 @@ class GrammarHandler(BaseHandler):
                         fix_id=str(uuid.uuid4()),
                         category="Grammar",
                         severity="Warning",
+                        char_start=match.offset,
+                        char_end=match.offset + match.error_length
                     ))
 
         except Exception as e:
@@ -396,26 +630,89 @@ class GeminiLLMHandler(BaseHandler):
     an apply_batch method to process multiple paragraphs in a single API call.
     """
 
-    def __init__(self, target_language: str, api_key: str):
+    def __init__(self, target_language: str, api_key: str, profile: Optional[Dict[str, Any]] = None):
         super().__init__(target_language, {})
         self.api_key = api_key
-        self.model = None
+        self.profile = profile or {}
+        self.client = None
+        self.is_si_jsd = self.profile.get("publisher") in ("JSD Journal", "Sage India")
+        if genai:
+            try:
+                self.client = genai.Client(api_key=self.api_key)
+            except Exception as e:
+                print(f"Failed to initialize Gemini client: {e}")
+        else:
+            print("google-genai not installed. GeminiLLMHandler disabled.")
+
+    def validate_semantic_variant(self, word: str, target_variant: str, context_sentence: str) -> Dict[str, Any]:
+        """
+        Query Gemini to disambiguate semantic spelling pairs.
+        Returns a dict with keys: decision (KEEP|SUGGEST|MANUAL_REVIEW), confidence, replacement, reason.
+        On API failure, returns decision=MANUAL_REVIEW with reason starting with '[API_FAILURE]'
+        so callers can distinguish this from a genuine Gemini ambiguity decision.
+        """
+        if getattr(self, 'client', None) is None:
+            return {
+                "decision": "MANUAL_REVIEW",
+                "confidence": 0,
+                "reason": "[API_FAILURE] Gemini client not initialised (no API key provided)."
+            }
+
+        _MODEL = "gemini-2.0-flash"
+
+        prompt = f"""
+You are an expert copy editor checking regional spelling variants.
+The user is considering replacing the word "{word}" with its regional variant "{target_variant}".
+However, these words can have different meanings in some contexts (e.g. check = verify, cheque = bank payment).
+
+Target Profile: {json.dumps(self.profile)}
+Context string: "{context_sentence}"
+
+Decide if the replacement is semantically correct for this context.
+Return JSON with:
+- "decision": "KEEP" (meaning of original word does not support the variant), "SUGGEST" (meaning supports the variant), or "MANUAL_REVIEW" (ambiguous/unclear)
+- "confidence": 0.0 to 1.0
+- "replacement": "{target_variant}" if SUGGEST, else null
+- "reason": concise explanation
+
+JSON FORMAT ONLY. Do not invent replacements, only validate the target.
+"""
+
         try:
-            import google.generativeai as genai
-            genai.configure(api_key=self.api_key)
-            # Use gemini-1.5-flash for speed and cost efficiency
-            self.model = genai.GenerativeModel('gemini-1.5-flash')
-        except ImportError:
-            print("google-generativeai not installed. GeminiLLMHandler disabled.")
+            response = self.client.models.generate_content(
+                model=_MODEL,
+                contents=prompt,
+                config=genai_types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                )
+            )
+            raw_text = response.text.strip()
+            # The SDK sometimes wraps JSON in a markdown block even with application/json
+            if raw_text.startswith("```json"):
+                raw_text = raw_text.replace("```json", "", 1).replace("```", "").strip()
+            elif raw_text.startswith("```"):
+                raw_text = raw_text.replace("```", "", 1).replace("```", "").strip()
+            return json.loads(raw_text)
         except Exception as e:
-            print(f"Failed to initialize Gemini: {e}")
+            error_class = e.__class__.__name__
+            status_code = getattr(e, "code", "N/A")
+            api_message = getattr(e, "message", str(e))
+            logger.warning(
+                "Gemini semantic validation failed [%s] HTTP=%s model=%s key_set=%s: %s",
+                error_class, status_code, _MODEL, bool(self.api_key), api_message
+            )
+            return {
+                "decision": "MANUAL_REVIEW",
+                "confidence": 0,
+                "reason": f"[API_FAILURE] {error_class}: {api_message}"
+            }
 
     def apply_batch(
         self,
         paragraphs: List[Paragraph],
         dry_run: bool = False,
     ) -> List[Tuple[Paragraph, List[RuleResult]]]:
-        if not self.model or not paragraphs:
+        if getattr(self, 'client', None) is None or not paragraphs:
             return [(p, []) for p in paragraphs]
 
         # Filter out paragraphs that are entirely protected or too short to need AI review
@@ -448,23 +745,52 @@ class GeminiLLMHandler(BaseHandler):
                 })
             
             prompt = f"""
-You are an expert academic editor for the Sage India Journal.
-Your task is to review the following paragraphs and correct any advanced grammar, style, tone, or flow issues.
-Ensure the text adheres to standard {self.target_language.upper()} English conventions.
+You are an expert copy editor and academic writing advisor. Your task is to perform a Semantic & Clarity Review along with standard copy-editing corrections on the input paragraphs.
+
+STYLE PROFILE & CONVENTIONS:
+- Target Language Variant: {self.target_language}
+- Publisher/Profile Details: {json.dumps(self.profile)}
+
+CRITICAL EDITING POLICY:
+1. COPY-EDITING ONLY — NO REWRITING: You must preserve the author's original voice, style, sentence order, and intent. Never paraphrase, restructure sentences/paragraphs, or rewrite for "readability" or "better flow".
+2. NO DISAGREEMENT/FACT-CHECKING: Do NOT alter scientific claims simply because they appear unusual, disagree with general knowledge, or seem incorrect. Do NOT attempt to verify scientific facts.
+3. UNUSUAL BUT VALID TEXT: If a sentence is unusual but grammatically and semantically understandable, DO NOT flag or edit it.
+4. CONFIDENCE HANDLING:
+   - High Confidence (Straightforward Grammar/Spelling Errors): Make minimal corrections (e.g., "results shows" -> "results show"). Return these as copy-editing corrections with revised text.
+   - Low/Medium Confidence (Ambiguous, unclear pronoun/references, incomplete, or internally contradictory text): Do NOT guess the meaning or rewrite the text. Instead, generate an Author Query.
+
+TYPES OF SEMANTIC/CLARITY ISSUES (Return as AUTHOR_QUERY):
+- "INCOMPLETE_SENTENCE": Fragmented clauses missing a main clause (e.g., "Because the finite-volume method provides a conservative solution.").
+- "UNCLEAR_REFERENCE": Ambiguous pronouns or references where the referent is unclear (e.g., "applied to this, which improved the result" where "this" is ambiguous).
+- "DISCREPANCY": Internal contradictions or discrepancies within the paragraph (e.g., "The method is independent of mesh resolution. Its accuracy strongly depends on mesh resolution.").
+- "UNCLEAR_MEANING": Semantically incoherent text, missing necessary context, or text impossible to interpret confidently without author clarification.
+
+Output Format:
+Your response MUST be a valid JSON array of objects.
+For each paragraph, if copy-editing corrections are made:
+- "id": paragraph ID
+- "revised_text": revised paragraph text (containing ONLY permitted minimal corrections, preserving original sentence structure/voice)
+- "explanation": brief explanation of corrections
+- "author_query_type": null
+
+If an Author Query is needed (incomplete sentence, unclear meaning, discrepancy, or unclear reference):
+- "id": paragraph ID
+- "revised_text": null
+- "explanation": The exact query message addressed politely to the author.
+- "author_query_type": One of "INCOMPLETE_SENTENCE", "UNCLEAR_REFERENCE", "DISCREPANCY", "UNCLEAR_MEANING", "MISSING_INFORMATION"
+
+If no changes are needed, omit that paragraph from the output.
 
 Input JSON:
 {json.dumps(prompt_data, indent=2)}
-
-For each paragraph, if corrections are needed, provide the revised text and a brief explanation.
-If no changes are needed, omit that paragraph from the output.
-Your response MUST be a valid JSON array of objects with keys: "id", "revised_text", "explanation".
 """
             max_retries = 3
             for attempt in range(max_retries):
                 try:
-                    response = self.model.generate_content(
-                        prompt,
-                        generation_config=genai.types.GenerationConfig(
+                    response = self.client.models.generate_content(
+                        model='gemini-2.0-flash',
+                        contents=prompt,
+                        config=genai_types.GenerateContentConfig(
                             response_mime_type="application/json",
                         )
                     )
@@ -477,30 +803,66 @@ Your response MUST be a valid JSON array of objects with keys: "id", "revised_te
                             pid = correction.get("id")
                             revised = correction.get("revised_text")
                             explanation = correction.get("explanation")
+                            aq_type = correction.get("author_query_type")
                             
-                            if pid and revised:
-                                # Find original paragraph text
-                                orig_para = next((p for p in batch if p.id == pid), None)
-                                if orig_para and orig_para.text != revised:
-                                    results_map[pid].append(RuleResult(
-                                        rule_id="LANG_GEMINI_AI",
-                                        status="Auto-fixed",
-                                        message=f"AI Suggestion: {explanation}",
-                                        original=orig_para.text,
-                                        corrected=revised,
-                                        fix_id=str(uuid.uuid4()),
-                                        category="AI Suggestion",
-                                        severity="Warning",
-                                    ))
+                            orig_para = next((p for p in batch if p.id == pid), None)
+                            if not orig_para:
+                                continue
+                                
+                            is_aq = False
+                            if aq_type:
+                                aq_type_upper = str(aq_type).upper().strip()
+                                valid_types = ["UNCLEAR_MEANING", "INCOMPLETE_SENTENCE", "MISSING_INFORMATION", "DISCREPANCY", "UNCLEAR_REFERENCE"]
+                                if aq_type_upper in valid_types:
+                                    is_aq = True
+                                    aq_type = aq_type_upper
+                            
+                            if is_aq:
+                                # Generate Author Query
+                                results_map[pid].append(RuleResult(
+                                    rule_id="AUTHOR_QUERY",
+                                    status="Fail",
+                                    message=f"[{aq_type}] {explanation}",
+                                    original=orig_para.text,
+                                    corrected="",
+                                    fix_id=str(uuid.uuid4()),
+                                    category="Author Query",
+                                    severity="Warning",
+                                    accepted=False,
+                                    char_start=0,
+                                    char_end=len(orig_para.text)
+                                ))
+                            elif revised and orig_para.text != revised:
+                                results_map[pid].append(RuleResult(
+                                    rule_id="LANG_GEMINI_AI",
+                                    status="Auto-fixed",
+                                    message=f"AI Suggestion: {explanation}",
+                                    original=orig_para.text,
+                                    corrected=revised,
+                                    fix_id=str(uuid.uuid4()),
+                                    category="AI Suggestion",
+                                    severity="Warning",
+                                    char_start=0,
+                                    char_end=len(orig_para.text)
+                                ))
                     break # Success, break out of retry loop
                 
                 except Exception as e:
-                    print(f"Gemini API error during batch {i}, attempt {attempt+1}: {e}")
+                    error_class = e.__class__.__name__
+                    status_code = getattr(e, "code", "N/A")
+                    api_message = getattr(e, "message", str(e))
+                    logger.warning(
+                        "Gemini batch error (batch=%d attempt=%d/%d) [%s] HTTP=%s key_set=%s: %s",
+                        i, attempt + 1, max_retries,
+                        error_class, status_code, bool(self.api_key), api_message
+                    )
                     if attempt < max_retries - 1:
-                        # Wait longer on each retry to handle rate limits (e.g. 15 RPM)
+                        # Back-off: respect free-tier 15 RPM limit
                         time.sleep(10 * (attempt + 1))
                     else:
-                        print(f"Skipping batch {i} after {max_retries} failed attempts.")
+                        logger.error(
+                            "Gemini batch %d skipped after %d failed attempts.", i, max_retries
+                        )
             
             # Add a small delay between batches to respect free tier rate limits (15 RPM)
             # 15 RPM = 1 request every 4 seconds.

@@ -6,7 +6,7 @@ from rest_framework import serializers
 class AnalyzeDocxRequestSerializer(serializers.Serializer):
     """Accepts a .docx file upload + options for the full pipeline."""
     file            = serializers.FileField()
-    target_language = serializers.ChoiceField(choices=["uk", "us", "auto"], default="uk")
+    target_language = serializers.CharField(default="uk", max_length=32)
     config          = serializers.CharField(default="sage_india.json", max_length=64)
     gemini_api_key  = serializers.CharField(required=False, allow_blank=True, max_length=512)
 
@@ -14,14 +14,15 @@ class AnalyzeDocxRequestSerializer(serializers.Serializer):
 class AnalyzeTextRequestSerializer(serializers.Serializer):
     """Text-only analysis (Word Add-in compatibility endpoint)."""
     text            = serializers.CharField(max_length=600_000)
-    target_language = serializers.CharField(default="uk", max_length=8)
+    target_language = serializers.CharField(default="uk", max_length=32)
     config          = serializers.CharField(default="sage_india.json", max_length=64)
+    gemini_api_key  = serializers.CharField(required=False, allow_blank=True, max_length=512)
 
 
 class DownloadRequestSerializer(serializers.Serializer):
     """Re-upload original file + accepted fix IDs to get corrected DOCX."""
     file            = serializers.FileField()
-    target_language = serializers.ChoiceField(choices=["uk", "us", "auto"], default="uk")
+    target_language = serializers.CharField(default="uk", max_length=32)
     config          = serializers.CharField(default="sage_india.json", max_length=64)
     accepted_ids    = serializers.CharField(
         default="[]",
@@ -50,6 +51,10 @@ class AnalysisResultSerializer(serializers.Serializer):
     status    = serializers.CharField()
     fix_id    = serializers.CharField(allow_blank=True, allow_null=True)
     para_index = serializers.IntegerField()
+    char_start = serializers.IntegerField(default=-1)
+    char_end   = serializers.IntegerField(default=-1)
+    nav_context = serializers.CharField(allow_blank=True, required=False, default="")
+    nav_offset  = serializers.IntegerField(default=-1)
 
 
 class IssueSerializer(serializers.Serializer):

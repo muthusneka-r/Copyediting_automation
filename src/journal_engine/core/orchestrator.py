@@ -59,12 +59,34 @@ class EditorialOrchestrator:
 
     def _extract_author_queries(self, issues: List[Issue], dom: DocumentDOM) -> List[AuthorQuery]:
         queries = []
+        author_query_rules = {
+            "AUTHOR_QUERY", "MISSING_AFFILIATION", "MISSING_ABSTRACT", "MISSING_KEYWORDS",
+            "UNCITED_REFERENCE", "REF_MISMATCH", "SCI_UNCITED", "UNCLEAR_MEANING",
+            "INCOMPLETE_SENTENCE", "MISSING_INFORMATION", "MISSING_REFERENCE_INFORMATION",
+            "MISSING_FIGURE_SOURCE", "MISSING_TABLE_SOURCE", "DISCREPANCY", "AUTHOR_CONFIRMATION"
+        }
         for issue in issues:
-            # If an issue indicates missing critical information, generate an author query
-            if issue.severity == "Error" and any(keyword in issue.message.lower() for keyword in ["missing", "absent", "provide"]):
+            # Check if this rule is explicitly defined as an Author Query
+            is_aq = (
+                issue.rule_id in author_query_rules or
+                issue.rule_id.startswith("AQ_") or
+                issue.category == "Author Query"
+            )
+            # Fallback keyword matching for Metadata/References/Scientific errors
+            if not is_aq and issue.category in ["Metadata", "References", "Scientific"]:
+                # Exclude punctuation rules from triggering Author Queries
+                is_punc = any(p in issue.rule_id.lower() for p in ["comma", "period", "stop", "punct", "quote", "dash"])
+                if not is_punc and issue.severity in ["Error", "Warning"] and any(keyword in issue.message.lower() for keyword in ["missing", "absent", "provide"]):
+                    is_aq = True
+
+            if is_aq:
+                # Ensure the text is prefixed with "Author: "
+                text = issue.message
+                if not text.startswith("Author:"):
+                    text = f"Author: {text}"
                 queries.append(AuthorQuery(
                     category=issue.category,
-                    text=f"Rule: {issue.rule_id} - {issue.message}",
+                    text=text,
                     para_index=issue.para_index
                 ))
         return queries

@@ -39,6 +39,7 @@ from journal_engine.classifier import StructureClassifier
 from journal_engine.metadata import MetadataValidator
 from journal_engine.headings import HeadingDetector
 from journal_engine.rules import RuleEngine
+from journal_engine.rules.engine import deduplicate_issues
 from journal_engine.scientific import ScientificValidator
 from journal_engine.references import ReferenceValidator
 from journal_engine.queries import QueryGenerator
@@ -78,9 +79,16 @@ def _save_upload_to_tmp(uploaded_file) -> str:
 
 
 def _resolve_language(target_language: str) -> str:
-    if target_language.lower() in ("auto", "auto-detect"):
+    lang = target_language.lower()
+    if lang in ("auto", "auto-detect"):
         return "uk"
-    return target_language.lower()
+    if "oxford" in lang or "gb" in lang or "uk" in lang:
+        return "uk"
+    if "au" in lang or "macquarie" in lang:
+        return "au"
+    if "us" in lang:
+        return "us"
+    return lang
 
 
 def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, gemini_key: str):
@@ -88,9 +96,15 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
     Runs the complete analysis pipeline on a DOCX file (dry run).
     Returns (dom, parser, lang_engine, rule_engine, all_results, all_issues, queries, consistency_report, doc_stats, compliance_score)
     """
-    lang = _resolve_language(target_language)
     config_path = os.path.join(settings.CONFIGS_DIR, config_name)
     lang_config_dir = settings.LANG_CONFIG_DIR
+
+    profile_data = ProfileDB.load_profile(config_name)
+    profile_lang = profile_data.get("language_variant")
+    if profile_lang:
+        lang = _resolve_language(profile_lang)
+    else:
+        lang = _resolve_language(target_language)
 
     # 1. Parse
     parser = DocxParser(tmp_path)
@@ -116,6 +130,7 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
         target_language=lang,
         config_dir=lang_config_dir,
         gemini_api_key=gemini_key or None,
+        profile=profile_data,
     )
     dom, lang_results, consistency_report = lang_engine.process_document(dom, dry_run=True)
 
@@ -124,6 +139,7 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
     rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang)
 
     all_results = rule_results + lang_results
+    all_results = deduplicate_issues(all_results)
 
     # 7. Scientific
     sci_val = ScientificValidator()
@@ -196,11 +212,16 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
     # ── Build queries list ─────────────────────────────────────────────────────
     queries = []
     q_gen = QueryGenerator()
+    
+    author_name_str = "the author(s)"
+    if hasattr(dom, "front_matter") and dom.front_matter.authors:
+        author_name_str = ", ".join(dom.front_matter.authors)
+
     for e in meta_errors:
         if e == "MISSING_ABSTRACT":
             queries.append({"category": "Abstract", "text": "Please provide an abstract of 150–250 words for this article."})
         elif e == "MISSING_AFFILIATION":
-            queries.append({"category": "Affiliation", "text": q_gen.generate_query("missing_affiliations", author_name="xxxxx")})
+            queries.append({"category": "Affiliation", "text": q_gen.generate_query("missing_affiliations", author_name=author_name_str)})
         elif e == "MISSING_KEYWORDS":
             queries.append({"category": "Keywords", "text": q_gen.generate_query("missing_keywords")})
         elif e.startswith("KEYWORD_COUNT:"):
@@ -216,8 +237,15 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
             "text": f"Mixed spelling detected ({consistency_report['uk_count']} UK / {consistency_report['us_count']} US words). Please standardise to {consistency_report['recommended_target']} English throughout."})
 
     # ── Refactored Workflow Orchestration ──────────────────────────────────────
-    profile_data = ProfileDB.load_profile(config_name)
-    orchestrator = EditorialOrchestrator(profile_data)
+    # The CopyEditingChecker re-runs RuleEngine internally, which would produce
+    # exact duplicates of every rule result already in all_results.  Exclude it
+    # from the orchestrator pass; rule results are already merged above.
+    orch_profile = {**profile_data}
+    if "checkers" in orch_profile:
+        orch_profile["checkers"] = [
+            c for c in orch_profile["checkers"] if c != "copy_editing"
+        ]
+    orchestrator = EditorialOrchestrator(orch_profile)
     workflow_issues, workflow_queries, workflow_notes, compliance_score = orchestrator.run_pipeline(dom)
 
     # Map workflow issues to legacy dict structure to maintain backward compatibility
@@ -228,7 +256,16 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
         "Accessibility": "♿",
         "References": "📚",
     }
+    # Track already-seen (rule_id, original) pairs so Orchestrator-sourced issues
+    # do not duplicate what is already in all_results (RuleEngine + LanguageEngine).
+    _seen_issue_keys: set = {
+        (r.rule_id, r.original) for r in all_results
+    }
     for wi in workflow_issues:
+        _key = (wi.rule_id, wi.original)
+        if _key in _seen_issue_keys:
+            continue
+        _seen_issue_keys.add(_key)
         icon = category_icons.get(wi.category, "🔍")
         all_issues.append({
             "type": wi.category.lower(),
@@ -263,6 +300,8 @@ def _serialize_results(all_results) -> list:
             "status":     r.status,
             "fix_id":     r.fix_id,
             "para_index": r.para_index,
+            "char_start": getattr(r, "char_start", -1),
+            "char_end":   getattr(r, "char_end", -1),
         }
         for r in all_results
         if r.status != "Pass"
@@ -414,14 +453,19 @@ def analyze_text(request):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     data = serializer.validated_data
-    lang = _resolve_language(data["target_language"])
     config_name = data["config"]
     config_path = os.path.join(settings.CONFIGS_DIR, config_name)
     lang_config_dir = settings.LANG_CONFIG_DIR
 
     try:
+        profile_data = ProfileDB.load_profile(config_name)
+        profile_lang = profile_data.get("language_variant")
+        if profile_lang:
+            lang = _resolve_language(profile_lang)
+        else:
+            lang = _resolve_language(data["target_language"])
         gemini_key = data.get("gemini_api_key", "") or settings.GEMINI_API_KEY
-        lang_engine = LanguageEngine(lang, lang_config_dir, gemini_key or None)
+        lang_engine = LanguageEngine(lang, lang_config_dir, gemini_key or None, profile=profile_data)
         rule_engine = RuleEngine(config_path)
 
         paragraphs = re.split(r"\r\n|\r|\n", data["text"])
@@ -449,6 +493,7 @@ def analyze_text(request):
         _, lang_results, _ = lang_engine.process_document(dom, dry_run=True)
         rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang)
         all_results = rule_results + lang_results
+        all_results = deduplicate_issues(all_results)
 
         output = []
         for r in all_results:
@@ -463,27 +508,47 @@ def analyze_text(request):
                     "status":     r.status,
                     "fix_id":     r.fix_id,
                     "para_index": r.para_index,
+                    "char_start": getattr(r, "char_start", -1),
+                    "char_end":   getattr(r, "char_end", -1),
                 })
                 
-        # Run EditorialOrchestrator to get Author Queries and Checker Issues
-        profile_data = ProfileDB.load_profile(config_name)
-        orchestrator = EditorialOrchestrator(profile_data)
+        # Run EditorialOrchestrator to get Author Queries and Checker Issues.
+        # Exclude copy_editing from the orchestrator: RuleEngine results are already
+        # in all_results above and CopyEditingChecker would duplicate them.
+        orch_profile_text = {**profile_data}
+        if "checkers" in orch_profile_text:
+            orch_profile_text["checkers"] = [
+                c for c in orch_profile_text["checkers"] if c != "copy_editing"
+            ]
+        orchestrator = EditorialOrchestrator(orch_profile_text)
         workflow_issues, workflow_queries, _, _ = orchestrator.run_pipeline(dom)
-        
+
+        # Dedup: track (rule_id, original) keys already present in output
+        # so orchestrator issues don't repeat what RuleEngine+LanguageEngine already reported.
+        _seen_output_keys: set = {
+            (item["rule_id"], item.get("original", "")) for item in output
+        }
         for wi in workflow_issues:
-            if wi.status != "Pass":
-                output.append({
-                    "rule_id": wi.rule_id,
-                    "category": wi.category,
-                    "severity": wi.severity,
-                    "message": wi.message,
-                    "original": wi.original,
-                    "corrected": wi.corrected,
-                    "status": wi.status,
-                    "fix_id": wi.issue_id,
-                    "para_index": wi.para_index
-                })
-                
+            if wi.status == "Pass":
+                continue
+            _key = (wi.rule_id, wi.original)
+            if _key in _seen_output_keys:
+                continue
+            _seen_output_keys.add(_key)
+            output.append({
+                "rule_id": wi.rule_id,
+                "category": wi.category,
+                "severity": wi.severity,
+                "message": wi.message,
+                "original": wi.original,
+                "corrected": wi.corrected,
+                "status": wi.status,
+                "fix_id": wi.issue_id,
+                "para_index": wi.para_index,
+                "char_start": getattr(wi, "char_start", -1),
+                "char_end":   getattr(wi, "char_end", -1),
+            })
+
         # Also convert Author Queries into distinct issues for the Word Add-in
         for wq in workflow_queries:
             output.append({
@@ -495,7 +560,9 @@ def analyze_text(request):
                 "corrected": "",
                 "status": "Unresolved",
                 "fix_id": wq.query_id,
-                "para_index": wq.para_index
+                "para_index": wq.para_index,
+                "char_start": getattr(wq, "char_start", -1),
+                "char_end":   getattr(wq, "char_end", -1),
             })
 
         return Response(output)

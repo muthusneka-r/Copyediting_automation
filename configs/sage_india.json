@@ -296,7 +296,7 @@
             "severity": "Warning",
             "auto_fix": false,
             "description": "Compound adjectives before a noun should be hyphenated (e.g., 'well-known', 'high-quality'). Manual review required.",
-            "pattern": "\\b(well|high|low|long|short|large|small|full|cross|self|non|pre|post)\\s+(\\w+)\\s+(\\w+)",
+            "pattern": "\\b(well|high|low|long|short|large|small|full|cross|self|non|pre|post)\\s+(?!(?:as|and|or|in|on|at|of|to|with|for|by|from|the|a|an|their|his|her|our|my|your|its|this|that|these|those|is|are|was|were|be|been|being|have|has|had)\\b)(\\w+)\\s+(?!(?:as|and|or|in|on|at|of|to|with|for|by|from|the|a|an|their|his|her|our|my|your|its|this|that|these|those|is|are|was|were|be|been|being|have|has|had)\\b)(\\w+)",
             "replacement": ""
         }
     ]
