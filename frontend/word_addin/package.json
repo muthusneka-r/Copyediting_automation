@@ -1,0 +1,18 @@
+{
+  "name": "journal-automation-engine-addin",
+  "version": "1.0.0",
+  "description": "Microsoft Word Add-in for Journal Automation Engine",
+  "scripts": {
+    "start": "office-addin-debugging start manifest.xml",
+    "stop": "office-addin-debugging stop manifest.xml",
+    "start:desktop": "office-addin-debugging start manifest.xml desktop",
+    "start:web": "office-addin-debugging start manifest.xml web",
+    "dev-server": "http-server . -p 3000 -S -C %USERPROFILE%\\.office-addin-dev-certs\\localhost.crt -K %USERPROFILE%\\.office-addin-dev-certs\\localhost.key --cors"
+  },
+  "dependencies": {
+    "office-addin-debugging": "latest",
+    "office-addin-dev-certs": "latest",
+    "http-server": "latest",
+    "office-addin-manifest": "latest"
+  }
+}
