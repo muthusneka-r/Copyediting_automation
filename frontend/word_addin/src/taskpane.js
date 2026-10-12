@@ -82,9 +82,20 @@ function _effectiveParaText(ooxml, fallback) {
 }
 
 // ── Load config.json then initialise Office ───────────────
+var isLocalHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+if (!isLocalHost) {
+    API_BASE = window.location.origin;
+}
 fetch('../config.json')
     .then(function(r) { return r.json(); })
-    .then(function(cfg) { if (cfg && cfg.api_base) API_BASE = cfg.api_base; })
+    .then(function(cfg) {
+        if (cfg && cfg.api_base) {
+            // Only use config.json api_base if on local dev or if cfg.api_base is an external hosted URL
+            if (isLocalHost || !cfg.api_base.includes('localhost')) {
+                API_BASE = cfg.api_base;
+            }
+        }
+    })
     .catch(function() { /* fall back to default API_BASE */ })
     .finally(function() { /* Office.onReady is independent, no action needed */ });
 

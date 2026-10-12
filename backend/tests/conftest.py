@@ -1,0 +1,36 @@
+"""
+backend/tests/conftest.py
+
+Ensures `journal_engine`, `journal_api`, and `api_app` are importable when running
+pytest from within backend/ or targeting backend/tests/.
+"""
+import sys
+import os
+
+tests_dir = os.path.dirname(os.path.abspath(__file__))
+backend_dir = os.path.dirname(tests_dir)
+core_dir = os.path.join(backend_dir, "core")
+api_dir = os.path.join(backend_dir, "api")
+configs_dir = os.path.join(backend_dir, "configs")
+fixtures_dir = os.path.join(tests_dir, "fixtures")
+
+for p in [core_dir, api_dir, backend_dir]:
+    if os.path.exists(p) and p not in sys.path:
+        sys.path.insert(0, p)
+
+os.environ.setdefault("CONFIGS_DIR", configs_dir)
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "journal_api.settings")
+os.environ.setdefault("FIXTURES_DIR", fixtures_dir)
+# Ensure tests run against an isolated test database, preserving the primary db.sqlite3
+os.environ["SQLITE_DB_PATH"] = os.path.join(backend_dir, "test_db.sqlite3")
+
+import pytest
+
+@pytest.fixture(scope="session", autouse=True)
+def setup_isolated_test_database():
+    import django
+    django.setup()
+    from django.core.management import call_command
+    call_command("migrate", verbosity=0)
+    yield
+

@@ -1,13 +1,35 @@
 """
 conftest.py  (project root)
 
-Ensures `journal_engine` is importable in every test module without each
-test file needing its own sys.path.insert().  pytest auto-discovers this
-file before collecting any tests.
+Ensures `journal_engine`, `journal_api`, and `api_app` are importable in every test module.
+Sets up CONFIGS_DIR and environment variables.
 """
 import sys
 import os
 
-# Add the src/ package directory to the module search path so that
-# `from journal_engine.xxx import yyy` works in every test.
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
+root_dir = os.path.dirname(os.path.abspath(__file__))
+backend_dir = os.path.join(root_dir, "backend")
+core_dir = os.path.join(backend_dir, "core")
+api_dir = os.path.join(backend_dir, "api")
+configs_dir = os.path.join(backend_dir, "configs")
+
+# Make backend/core and backend/api importable
+for p in [core_dir, api_dir, backend_dir, os.path.join(root_dir, "src")]:
+    if os.path.exists(p) and p not in sys.path:
+        sys.path.insert(0, p)
+
+os.environ.setdefault("CONFIGS_DIR", configs_dir)
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "journal_api.settings")
+# Ensure tests run against an isolated test database, preserving the primary db.sqlite3
+os.environ["SQLITE_DB_PATH"] = os.path.join(backend_dir, "test_db.sqlite3")
+
+import pytest
+
+@pytest.fixture(scope="session", autouse=True)
+def setup_isolated_test_database():
+    import django
+    django.setup()
+    from django.core.management import call_command
+    call_command("migrate", verbosity=0)
+    yield
+

@@ -2,7 +2,7 @@
   "version": 2,
   "builds": [
     {
-      "src": "journal_api/wsgi.py",
+      "src": "backend/api/journal_api/wsgi.py",
       "use": "@vercel/python",
       "config": {
         "maxLambdaSize": "50mb",
@@ -10,57 +10,78 @@
       }
     },
     {
-      "src": "frontend/**",
+      "src": "frontend/web_app/**",
       "use": "@vercel/static"
     },
     {
-      "src": "word_addin/**",
+      "src": "frontend/word_addin/**",
       "use": "@vercel/static"
     }
   ],
   "routes": [
     {
       "src": "/health",
-      "dest": "journal_api/wsgi.py"
+      "dest": "backend/api/journal_api/wsgi.py"
     },
     {
       "src": "/analyze-docx",
-      "dest": "journal_api/wsgi.py"
+      "dest": "backend/api/journal_api/wsgi.py"
     },
     {
       "src": "/analyze",
-      "dest": "journal_api/wsgi.py"
+      "dest": "backend/api/journal_api/wsgi.py"
     },
     {
       "src": "/download",
-      "dest": "journal_api/wsgi.py"
+      "dest": "backend/api/journal_api/wsgi.py"
     },
     {
       "src": "/audit",
-      "dest": "journal_api/wsgi.py"
+      "dest": "backend/api/journal_api/wsgi.py"
+    },
+    {
+      "src": "/finalize",
+      "dest": "backend/api/journal_api/wsgi.py"
+    },
+    {
+      "src": "/analysis-cache(.*)",
+      "dest": "backend/api/journal_api/wsgi.py"
     },
     {
       "src": "/app(.*)",
-      "dest": "journal_api/wsgi.py"
+      "dest": "backend/api/journal_api/wsgi.py"
     },
     {
       "src": "/word_addin/(.*)",
-      "dest": "word_addin/$1"
+      "dest": "frontend/word_addin/$1"
+    },
+    {
+      "src": "/manifest.xml",
+      "dest": "frontend/word_addin/manifest.xml"
+    },
+    {
+      "src": "/config.json",
+      "dest": "frontend/word_addin/config.json"
+    },
+    {
+      "src": "/src/(.*)",
+      "dest": "frontend/word_addin/src/$1"
+    },
+    {
+      "src": "/assets/(.*)",
+      "dest": "frontend/word_addin/assets/$1"
     },
     {
       "src": "/static/(.*)",
-      "dest": "frontend/$1"
+      "dest": "frontend/web_app/$1"
     },
     {
       "src": "/(.*\\.(css|js|png|jpg|svg|ico|woff|woff2))",
-      "dest": "frontend/$1"
+      "dest": "frontend/web_app/$1"
     },
     {
       "src": "/(.*)",
-      "dest": "frontend/index.html"
+      "dest": "frontend/web_app/index.html"
     }
-  ],
-  "env": {
-    "DJANGO_SETTINGS_MODULE": "journal_api.settings"
-  }
+  ]
 }

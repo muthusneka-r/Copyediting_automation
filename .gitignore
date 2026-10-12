@@ -45,4 +45,12 @@ output_reference/
 project_report.txt
 *.docx
 *.pdf
+*.zip
+backend/audit_logs/
+backend/output_reference/
+backend/journal_engine/
+backend/api_app/
+journal_engine/
+*.egg-info/
+*.egg-link
 

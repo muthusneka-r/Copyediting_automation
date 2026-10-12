@@ -1,0 +1,14 @@
+{
+  "name": "journal-automation-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Root workspace shortcuts for Journal Automation Engine",
+  "scripts": {
+    "start": "npm --prefix frontend/word_addin start",
+    "stop": "npm --prefix frontend/word_addin stop",
+    "start:desktop": "npm --prefix frontend/word_addin run start:desktop",
+    "start:web": "npm --prefix frontend/word_addin run start:web",
+    "dev-server": "npx http-server frontend/word_addin -p 3000 -S -C %USERPROFILE%\\.office-addin-dev-certs\\localhost.crt -K %USERPROFILE%\\.office-addin-dev-certs\\localhost.key --cors",
+    "test": "pytest"
+  }
+}

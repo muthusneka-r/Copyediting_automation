@@ -1,0 +1,39 @@
+{
+  "publisher": "JSD Journal",
+  "language_variant": "en-GB-oxford",
+  "version": "2.0",
+  "reference_style": "APA 7",
+  "abstract_target_words": 100,
+  "abstract_min_words": 80,
+  "abstract_max_words": 120,
+  "keywords_min": 1,
+  "keywords_max": 6,
+  "keywords_placement": "same_line_after_abstract",
+  "author_name_case": "uppercase",
+  "corresponding_author_rule": "email_after_affiliation",
+  "allow_separate_corresponding_section": false,
+  "quotation_style": "single",
+  "nested_quotation_style": "double",
+  "block_quote_threshold_words": 45,
+  "heading_levels": {
+    "Level A": "uppercase",
+    "Level B": "title_case",
+    "Level C": "title_case"
+  },
+  "numbers_1_9_spelled_out": true,
+  "centuries_spelled_out": true,
+  "tagging_standard": "JSD_MANUAL_TAGGING_LIST",
+  "back_matter_declarations": [],
+  "checkers": [
+    "front_matter",
+    "back_matter",
+    "headings",
+    "tables_figures",
+    "consistency",
+    "accessibility",
+    "references",
+    "style_conventions",
+    "jsd_tagging",
+    "formatting"
+  ]
+}

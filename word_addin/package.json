@@ -1,18 +1,13 @@
 {
-  "name": "journal-automation-engine-addin",
+  "name": "journal-automation-engine-addin-redirect",
   "version": "1.0.0",
-  "description": "Microsoft Word Add-in for Journal Automation Engine",
+  "private": true,
+  "description": "Notice: The Word Add-in has been relocated to frontend/word_addin. Use 'cd ../frontend/word_addin' or run through these forwarded scripts.",
   "scripts": {
-    "start": "office-addin-debugging start manifest.xml",
-    "stop": "office-addin-debugging stop manifest.xml",
-    "start:desktop": "office-addin-debugging start manifest.xml desktop",
-    "start:web": "office-addin-debugging start manifest.xml web",
-    "dev-server": "http-server . -p 3000 -S -C %USERPROFILE%\\.office-addin-dev-certs\\localhost.crt -K %USERPROFILE%\\.office-addin-dev-certs\\localhost.key --cors"
-  },
-  "dependencies": {
-    "office-addin-debugging": "latest",
-    "office-addin-dev-certs": "latest",
-    "http-server": "latest",
-    "office-addin-manifest": "latest"
+    "start": "npm --prefix ../frontend/word_addin start",
+    "stop": "npm --prefix ../frontend/word_addin stop",
+    "start:desktop": "npm --prefix ../frontend/word_addin run start:desktop",
+    "start:web": "npm --prefix ../frontend/word_addin run start:web",
+    "dev-server": "http-server ../frontend/word_addin -p 3000 -S -C %USERPROFILE%\\.office-addin-dev-certs\\localhost.crt -K %USERPROFILE%\\.office-addin-dev-certs\\localhost.key --cors"
   }
 }
