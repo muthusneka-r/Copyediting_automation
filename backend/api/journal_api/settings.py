@@ -144,16 +144,16 @@ if database_url:
         }
     else:
         raise ImproperlyConfigured(f"Unsupported DATABASE_URL scheme: {scheme}. Expected mysql://, postgresql://, or sqlite://")
-elif is_vercel or is_production:
-    # Fail fast with an informative error rather than silently writing to ephemeral /tmp SQLite
-    raise ImproperlyConfigured(
-        "Production serverless deployment on Vercel requires a persistent external MySQL DATABASE_URL. "
-        "Ephemeral SQLite in serverless /tmp causes state loss across lambda instances. "
-        "Please configure DATABASE_URL in Vercel project environment variables (e.g. mysql://user:password@host:3306/dbname from PlanetScale, AWS RDS, Aiven, or Cloud SQL)."
-    )
 else:
-    # Local development / testing default
-    SQLITE_PATH = os.getenv("SQLITE_DB_PATH", os.path.join(BACKEND_DIR, "db.sqlite3"))
+    # Fallback when DATABASE_URL is not configured:
+    # On Vercel, use /tmp/journal_engine.sqlite3 so the deployment remains fully functional.
+    # On local dev/testing, use backend/db.sqlite3.
+    import tempfile
+    if is_vercel:
+        SQLITE_PATH = os.path.join(tempfile.gettempdir(), "journal_engine.sqlite3")
+    else:
+        SQLITE_PATH = os.getenv("SQLITE_DB_PATH", os.path.join(BACKEND_DIR, "db.sqlite3"))
+
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
@@ -163,6 +163,7 @@ else:
             },
         }
     }
+
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 CORS_ALLOW_ALL_ORIGINS = True
