@@ -429,6 +429,21 @@ class AnalysisTracker:
             doc.page_tracking = pt
             doc.save(update_fields=["page_tracking", "updated_at"])
 
+            # Persist config_name in metadata if provided
+            if config_name:
+                meta = dict(doc.metadata or {})
+                if meta.get("config") != config_name:
+                    meta["config"] = config_name
+                    doc.metadata = meta
+                    doc.save(update_fields=["metadata", "updated_at"])
+
+            is_jsd = (
+                config_name in ["jsd.json", "jsd"]
+                or (doc.metadata and doc.metadata.get("config") in ["jsd.json", "jsd"])
+                or (doc.metadata and doc.metadata.get("reference_style") == "APA 7")
+                or (doc.metadata and doc.metadata.get("publisher") == "JSD Journal")
+            )
+
             # Detect whether we are in a References section
             in_references_section = False
 
@@ -517,95 +532,163 @@ class AnalysisTracker:
 
                 # Extract citations if not inside references section
                 if not in_references_section:
-                    # 1. Numeric citations
-                    n_cits = parse_numeric_citations(p_text)
-                    for nc in n_cits:
-                        nc_p_id = f"{p_id}_nc_{nc['start']}"
-                        active_citation_p_ids.add(nc_p_id)
-                        AnalysisRecord.objects.update_or_create(
-                            document=doc,
-                            paragraph_id=nc_p_id,
-                            condition_id="REF_CITATION_EXTRACT",
-                            condition_version="1.0",
-                            defaults={
-                                "content_hash": c_hash,
-                                "scope": "paragraph",
-                                "status": "completed",
-                                "validation_outcome": "provisional",
-                                "page_number": p_page,
-                                "batch_id": batch_id,
-                                "revision": doc.revision,
-                                "result": {
-                                    "type": "numeric",
-                                    "keys": nc["keys"],
-                                    "raw": nc["raw"],
-                                    "para_index": idx,
-                                    "page_number": p_page,
-                                    "char_start": nc["start"],
-                                    "char_end": nc["end"]
-                                }
-                            }
-                        )
-                        batch_issues.append({
-                            "rule_id": "MISSING_REFERENCE_INFORMATION",
-                            "category": "References",
-                            "severity": "Warning",
-                            "message": f"Citation '{nc['raw']}' awaits document-wide reference validation.",
-                            "original": nc["raw"],
-                            "page_number": p_page,
-                            "para_index": idx,
-                            "validation_outcome": "provisional",
-                            "is_provisional": True
-                        })
+                    if is_jsd:
+                        from journal_engine.checkers.jsd_references import parse_jsd_citations, RULE_ID_JSD_REF
+                        jsd_cits = parse_jsd_citations(p_text, page_number=p_page, para_index=idx)
+                        for c_idx, cit in enumerate(jsd_cits):
+                            c_type = cit.get("type", "author_year")
+                            c_raw = cit.get("raw", "")
+                            c_start = cit.get("start", 0)
+                            c_p_id = f"{p_id}_jsd_{c_type}_{c_idx}_{c_start}"
+                            active_citation_p_ids.add(c_p_id)
 
-                    # 2. Author-date citations
-                    ay_cits = parse_citations(p_text)
-                    for auth, yr, full_cit in ay_cits:
-                        ay_p_id = f"{p_id}_ay_{auth}_{yr}"
-                        active_citation_p_ids.add(ay_p_id)
-                        AnalysisRecord.objects.update_or_create(
-                            document=doc,
-                            paragraph_id=ay_p_id,
-                            condition_id="REF_CITATION_EXTRACT",
-                            condition_version="1.0",
-                            defaults={
-                                "content_hash": c_hash,
-                                "scope": "paragraph",
-                                "status": "completed",
-                                "validation_outcome": "provisional",
-                                "page_number": p_page,
-                                "batch_id": batch_id,
-                                "revision": doc.revision,
-                                "result": {
-                                    "type": "author_year",
-                                    "author": auth,
-                                    "year": yr,
-                                    "raw": full_cit,
-                                    "para_index": idx,
-                                    "page_number": p_page
+                            outcome = "provisional"
+                            is_provisional = True
+                            severity = "Warning"
+                            classification = "PROVISIONAL"
+                            msg = f"JSD Citation Provisional: Citation '{c_raw}' on page {p_page} awaits document-wide reference validation."
+                            corrected = None
+
+                            if c_type == "numeric_discrepancy":
+                                outcome = "discrepancy"
+                                is_provisional = False
+                                classification = "DISCREPANCY"
+                                msg = f"JSD Style Requirement (APA 7): In-text citations must follow Author-Date format, not bracketed numeric citations like '{c_raw}'."
+                            elif cit.get("form") == "parenthetical" and cit.get("uses_spelled_and"):
+                                outcome = "discrepancy"
+                                is_provisional = False
+                                classification = "DISCREPANCY"
+                                msg = f"JSD Style Requirement (APA 7): In parenthetical citations, use an ampersand ('&') instead of 'and' between author names."
+                                corrected = c_raw.replace(" and ", " & ")
+                            elif cit.get("form") == "narrative" and cit.get("uses_ampersand_in_narrative"):
+                                outcome = "discrepancy"
+                                is_provisional = False
+                                classification = "DISCREPANCY"
+                                msg = f"JSD Style Requirement (APA 7): In narrative citations, spell out 'and' instead of using an ampersand ('&') between author names."
+                                corrected = c_raw.replace("&", "and")
+
+                            AnalysisRecord.objects.update_or_create(
+                                document=doc,
+                                paragraph_id=c_p_id,
+                                condition_id="REF_CITATION_EXTRACT",
+                                condition_version="1.0",
+                                defaults={
+                                    "content_hash": c_hash,
+                                    "scope": "paragraph",
+                                    "status": "completed",
+                                    "validation_outcome": outcome,
+                                    "page_number": p_page,
+                                    "batch_id": batch_id,
+                                    "revision": doc.revision,
+                                    "result": cit,
                                 }
-                            }
-                        )
-                        batch_issues.append({
-                            "rule_id": "MISSING_REFERENCE_INFORMATION",
-                            "category": "References",
-                            "severity": "Warning",
-                            "message": f"Citation '{full_cit}' awaits document-wide reference validation.",
-                            "original": full_cit,
-                            "page_number": p_page,
-                            "para_index": idx,
-                            "validation_outcome": "provisional",
-                            "is_provisional": True
-                        })
+                            )
+                            batch_issues.append({
+                                "rule_id": RULE_ID_JSD_REF,
+                                "category": "References",
+                                "severity": severity,
+                                "classification": classification,
+                                "validation_outcome": outcome,
+                                "is_provisional": is_provisional,
+                                "confidence": 0.95 if is_provisional else 1.0,
+                                "page_number": p_page,
+                                "para_index": idx,
+                                "original": c_raw,
+                                "corrected": corrected,
+                                "message": msg,
+                                "jsd_requirement": "APA 7th Edition Author-Date format",
+                            })
+                    else:
+                        # 1. Numeric citations
+                        n_cits = parse_numeric_citations(p_text)
+                        for nc in n_cits:
+                            nc_p_id = f"{p_id}_nc_{nc['start']}"
+                            active_citation_p_ids.add(nc_p_id)
+                            AnalysisRecord.objects.update_or_create(
+                                document=doc,
+                                paragraph_id=nc_p_id,
+                                condition_id="REF_CITATION_EXTRACT",
+                                condition_version="1.0",
+                                defaults={
+                                    "content_hash": c_hash,
+                                    "scope": "paragraph",
+                                    "status": "completed",
+                                    "validation_outcome": "provisional",
+                                    "page_number": p_page,
+                                    "batch_id": batch_id,
+                                    "revision": doc.revision,
+                                    "result": {
+                                        "type": "numeric",
+                                        "keys": nc["keys"],
+                                        "raw": nc["raw"],
+                                        "para_index": idx,
+                                        "page_number": p_page,
+                                        "char_start": nc["start"],
+                                        "char_end": nc["end"]
+                                    }
+                                }
+                            )
+                            batch_issues.append({
+                                "rule_id": "MISSING_REFERENCE_INFORMATION",
+                                "category": "References",
+                                "severity": "Warning",
+                                "message": f"Citation '{nc['raw']}' awaits document-wide reference validation.",
+                                "original": nc["raw"],
+                                "page_number": p_page,
+                                "para_index": idx,
+                                "validation_outcome": "provisional",
+                                "is_provisional": True
+                            })
+
+                        # 2. Author-date citations
+                        ay_cits = parse_citations(p_text)
+                        for auth, yr, full_cit in ay_cits:
+                            ay_p_id = f"{p_id}_ay_{auth}_{yr}"
+                            active_citation_p_ids.add(ay_p_id)
+                            AnalysisRecord.objects.update_or_create(
+                                document=doc,
+                                paragraph_id=ay_p_id,
+                                condition_id="REF_CITATION_EXTRACT",
+                                condition_version="1.0",
+                                defaults={
+                                    "content_hash": c_hash,
+                                    "scope": "paragraph",
+                                    "status": "completed",
+                                    "validation_outcome": "provisional",
+                                    "page_number": p_page,
+                                    "batch_id": batch_id,
+                                    "revision": doc.revision,
+                                    "result": {
+                                        "type": "author_year",
+                                        "author": auth,
+                                        "year": yr,
+                                        "raw": full_cit,
+                                        "para_index": idx,
+                                        "page_number": p_page
+                                    }
+                                }
+                            )
+                            batch_issues.append({
+                                "rule_id": "MISSING_REFERENCE_INFORMATION",
+                                "category": "References",
+                                "severity": "Warning",
+                                "message": f"Citation '{full_cit}' awaits document-wide reference validation.",
+                                "original": full_cit,
+                                "page_number": p_page,
+                                "para_index": idx,
+                                "validation_outcome": "provisional",
+                                "is_provisional": True
+                            })
                 else:
                     # Inside references section: Extract bibliography entry
-                    num_ref = parse_numeric_reference(p_text)
-                    if num_ref:
-                        num_bib_id = f"{p_id}_bib_{num_ref['key']}"
-                        active_bib_p_ids.add(num_bib_id)
+                    if is_jsd:
+                        from journal_engine.checkers.jsd_references import parse_jsd_reference_entry, RULE_ID_JSD_REF
+                        ref_entry = parse_jsd_reference_entry(p_text, idx=idx)
+                        jsd_bib_id = f"{p_id}_jsd_bib_{idx}"
+                        active_bib_p_ids.add(jsd_bib_id)
                         AnalysisRecord.objects.update_or_create(
                             document=doc,
-                            paragraph_id=num_bib_id,
+                            paragraph_id=jsd_bib_id,
                             condition_id="REF_BIBLIOGRAPHY_EXTRACT",
                             condition_version="1.0",
                             defaults={
@@ -616,22 +699,59 @@ class AnalysisTracker:
                                 "batch_id": batch_id,
                                 "revision": doc.revision,
                                 "result": {
-                                    "type": "numeric",
-                                    "key": num_ref["key"],
-                                    "raw": num_ref["raw"],
+                                    "type": "jsd_apa7",
+                                    "raw": p_text,
+                                    "authors": ref_entry["authors"],
+                                    "first_author": ref_entry["first_author"],
+                                    "year": ref_entry["year"],
+                                    "has_year_in_parens": ref_entry["has_year_in_parens"],
+                                    "uses_spelled_and": ref_entry["uses_spelled_and"],
+                                    "sort_key": ref_entry["sort_key"],
                                     "para_index": idx,
-                                    "page_number": p_page
+                                    "page_number": p_page,
                                 }
                             }
                         )
+                        if ref_entry["uses_spelled_and"]:
+                            batch_issues.append({
+                                "rule_id": RULE_ID_JSD_REF,
+                                "category": "References",
+                                "severity": "Warning",
+                                "classification": "DISCREPANCY",
+                                "validation_outcome": "discrepancy",
+                                "is_provisional": False,
+                                "confidence": 1.0,
+                                "page_number": p_page,
+                                "para_index": idx,
+                                "original": p_text,
+                                "corrected": p_text.replace(" and ", ", & "),
+                                "message": "JSD Style Requirement (APA 7): Reference list entries must use an ampersand ('&') rather than 'and' before the final author.",
+                                "jsd_requirement": "APA 7th Edition: In reference list entries, use an ampersand ('&') rather than 'and' before the final author.",
+                            })
+                        if not ref_entry["has_year_in_parens"]:
+                            batch_issues.append({
+                                "rule_id": RULE_ID_JSD_REF,
+                                "category": "References",
+                                "severity": "Warning",
+                                "classification": "DISCREPANCY",
+                                "validation_outcome": "discrepancy",
+                                "is_provisional": False,
+                                "confidence": 0.9,
+                                "page_number": p_page,
+                                "para_index": idx,
+                                "original": p_text,
+                                "corrected": None,
+                                "message": "JSD Style Requirement (APA 7): Publication year must be enclosed in parentheses immediately following the author name(s) (e.g. '(2022)').",
+                                "jsd_requirement": "APA 7th Edition: Publication year must be enclosed in parentheses immediately following author names.",
+                            })
                     else:
-                        b_authors, b_year = parse_reference(p_text)
-                        if b_authors and b_year:
-                            ay_bib_id = f"{p_id}_bib_ay_{b_year}"
-                            active_bib_p_ids.add(ay_bib_id)
+                        num_ref = parse_numeric_reference(p_text)
+                        if num_ref:
+                            num_bib_id = f"{p_id}_bib_{num_ref['key']}"
+                            active_bib_p_ids.add(num_bib_id)
                             AnalysisRecord.objects.update_or_create(
                                 document=doc,
-                                paragraph_id=ay_bib_id,
+                                paragraph_id=num_bib_id,
                                 condition_id="REF_BIBLIOGRAPHY_EXTRACT",
                                 condition_version="1.0",
                                 defaults={
@@ -642,15 +762,41 @@ class AnalysisTracker:
                                     "batch_id": batch_id,
                                     "revision": doc.revision,
                                     "result": {
-                                        "type": "author_year",
-                                        "authors": b_authors,
-                                        "year": b_year,
-                                        "raw": p_text,
+                                        "type": "numeric",
+                                        "key": num_ref["key"],
+                                        "raw": num_ref["raw"],
                                         "para_index": idx,
                                         "page_number": p_page
                                     }
                                 }
                             )
+                        else:
+                            b_authors, b_year = parse_reference(p_text)
+                            if b_authors and b_year:
+                                ay_bib_id = f"{p_id}_bib_ay_{b_year}"
+                                active_bib_p_ids.add(ay_bib_id)
+                                AnalysisRecord.objects.update_or_create(
+                                    document=doc,
+                                    paragraph_id=ay_bib_id,
+                                    condition_id="REF_BIBLIOGRAPHY_EXTRACT",
+                                    condition_version="1.0",
+                                    defaults={
+                                        "content_hash": c_hash,
+                                        "scope": "paragraph",
+                                        "status": "completed",
+                                        "page_number": p_page,
+                                        "batch_id": batch_id,
+                                        "revision": doc.revision,
+                                        "result": {
+                                            "type": "author_year",
+                                            "authors": b_authors,
+                                            "year": b_year,
+                                            "raw": p_text,
+                                            "para_index": idx,
+                                            "page_number": p_page
+                                        }
+                                    }
+                                )
 
             # Invalidate any obsolete records on these pages that are not in the new batch
             obsolete_source = AnalysisRecord.objects.filter(
@@ -809,13 +955,32 @@ class AnalysisTracker:
         )
         all_bibliography = [r.result for r in bib_recs]
 
-        # Revalidate citations across the document
-        resolved_citation_issues, citation_stats = revalidate_cross_document_citations(
-            citations=all_citations,
-            bibliography=all_bibliography,
-            completeness=completeness,
-            bib_status=bib_status
+        # Determine whether JSD profile is active
+        is_jsd = (
+            config_name in ["jsd.json", "jsd"]
+            or (doc.metadata and doc.metadata.get("config") in ["jsd.json", "jsd"])
+            or (doc.metadata and doc.metadata.get("reference_style") == "APA 7")
+            or (doc.metadata and doc.metadata.get("publisher") == "JSD Journal")
         )
+
+        if is_jsd:
+            from journal_engine.checkers.jsd_references import validate_jsd_document_references
+            bib_texts = [b.get("raw", "") if isinstance(b, dict) else str(b) for b in all_bibliography]
+            resolved_citation_issues, citation_stats = validate_jsd_document_references(
+                citations=all_citations,
+                bibliography_texts=bib_texts,
+                completeness=completeness,
+                bib_status=bib_status,
+                is_selection=False
+            )
+        else:
+            # Revalidate citations across the document
+            resolved_citation_issues, citation_stats = revalidate_cross_document_citations(
+                citations=all_citations,
+                bibliography=all_bibliography,
+                completeness=completeness,
+                bib_status=bib_status
+            )
 
         # Build document-level issues if bibliography missing
         final_issues = list(resolved_citation_issues)
@@ -824,12 +989,16 @@ class AnalysisTracker:
                 "rule_id": "MISSING_BIBLIOGRAPHY_SECTION",
                 "category": "References",
                 "severity": "Error",
-                "message": "Manuscript contains in-text citations but lacks a References/Bibliography section.",
-                "original": "",
+                "classification": "CONFIRMED_MISSING",
+                "validation_outcome": "confirmed_missing",
+                "is_provisional": False,
+                "confidence": 1.0,
                 "page_number": -1,
                 "para_index": -1,
-                "validation_outcome": "confirmed_missing",
-                "is_provisional": False
+                "original": "",
+                "corrected": None,
+                "message": "Manuscript contains in-text citations but lacks a References/Bibliography section.",
+                "jsd_requirement": "APA 7th Edition: Every manuscript citing references must include a complete References section.",
             })
 
         # Calculate compliance score
@@ -853,8 +1022,11 @@ class AnalysisTracker:
                 "total_citations": citation_stats["total_citations"],
                 "matched_citations": citation_stats["matched_citations"],
                 "missing_citations": citation_stats["missing_citations"],
-                "unresolved_citations": citation_stats["unresolved_citations"],
+                "discrepancy_citations": citation_stats.get("discrepancy_citations", 0),
+                "provisional_citations": citation_stats.get("provisional_citations", citation_stats.get("unresolved_citations", 0)),
+                "unresolved_citations": citation_stats.get("unresolved_citations", citation_stats.get("provisional_citations", 0)),
                 "total_bibliography_entries": len(all_bibliography),
+                "extra_references": citation_stats.get("extra_references", 0),
             }
         }
 
@@ -863,6 +1035,12 @@ class AnalysisTracker:
             doc_locked = AnalysisDocument.objects.select_for_update().get(document_id=session_id)
             # Re-check revision: don't commit if revision advanced during calculation
             if doc_locked.revision == doc.revision:
+                val_outcome = "matched"
+                if citation_stats["missing_citations"] > 0:
+                    val_outcome = "confirmed_missing"
+                elif citation_stats.get("discrepancy_citations", 0) > 0 or citation_stats.get("extra_references", 0) > 0:
+                    val_outcome = "discrepancy"
+
                 AnalysisRecord.objects.update_or_create(
                     document=doc_locked,
                     paragraph_id="doc_global",
@@ -873,7 +1051,7 @@ class AnalysisTracker:
                         "content_hash": compute_document_fingerprint(str(final_payload)),
                         "scope": "document",
                         "status": "completed",
-                        "validation_outcome": "matched" if citation_stats["missing_citations"] == 0 else "confirmed_missing",
+                        "validation_outcome": val_outcome,
                         "result": final_payload,
                     }
                 )

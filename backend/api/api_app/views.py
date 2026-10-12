@@ -707,6 +707,9 @@ def analyze_text(request):
                 "is_document_level": is_doc_level,
                 "char_start": getattr(wi, "char_start", -1),
                 "char_end":   getattr(wi, "char_end", -1),
+                "validation_outcome": getattr(wi, "validation_outcome", "none"),
+                "is_provisional": getattr(wi, "is_provisional", False),
+                "classification": getattr(wi, "validation_outcome", "none").upper() if getattr(wi, "validation_outcome", "none") != "none" else "NONE",
             })
 
         # Also convert Author Queries into distinct issues for the Word Add-in
@@ -749,6 +752,12 @@ def analyze_text(request):
                 if item.get("rule_id") == "MISSING_REFERENCE_INFORMATION":
                     item["is_provisional"] = True
                     item["validation_outcome"] = "provisional"
+                    item["classification"] = "PROVISIONAL"
+                elif item.get("rule_id") == "CE_REFERENCE_INTEGRITY_001":
+                    if item.get("validation_outcome") in [None, "none"]:
+                        item["validation_outcome"] = "provisional"
+                        item["is_provisional"] = True
+                    item.setdefault("classification", item.get("validation_outcome", "provisional").upper())
                 else:
                     item.setdefault("is_provisional", False)
                     item.setdefault("validation_outcome", "none")

@@ -54,7 +54,9 @@ class AnalysisRecord(models.Model):
         ("confirmed_missing", "Confirmed Missing"),
         ("discrepancy", "Discrepancy"),
         ("unresolved", "Unresolved"),
+        ("extra_reference", "Extra Reference"),
     ]
+
 
     SCOPE_CHOICES = [
         ("paragraph", "Paragraph"),
