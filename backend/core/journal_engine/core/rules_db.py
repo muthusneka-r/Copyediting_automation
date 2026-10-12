@@ -1,0 +1,68 @@
+import os
+import json
+from typing import Dict, Any
+
+
+def get_configs_dir() -> str:
+    """Robustly resolve the configs directory across new backend and legacy locations."""
+    env_dir = os.environ.get("CONFIGS_DIR")
+    if env_dir and os.path.exists(env_dir):
+        return env_dir
+    # Relative to this file: journal_engine/core/rules_db.py -> journal_engine -> core -> backend
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    candidate1 = os.path.join(base_dir, "configs")
+    if os.path.exists(candidate1):
+        return candidate1
+    candidate2 = os.path.join(os.getcwd(), "backend", "configs")
+    if os.path.exists(candidate2):
+        return candidate2
+    candidate3 = os.path.join(os.getcwd(), "configs")
+    if os.path.exists(candidate3):
+        return candidate3
+    return candidate1
+
+
+class ProfileDB:
+    @staticmethod
+    def load_profile(profile_name: str) -> Dict[str, Any]:
+        """Loads a publisher profile JSON configuration."""
+        configs_dir = os.path.join(get_configs_dir(), "profiles")
+        profile_path = os.path.join(configs_dir, profile_name)
+        
+        if not os.path.exists(profile_path):
+            profile_path = os.path.join(configs_dir, "sage_india.json")
+            
+        try:
+            with open(profile_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                
+            if "extends" in data:
+                base_profile = ProfileDB.load_profile(data["extends"])
+                # Merge base with current, current overwrites base
+                merged = base_profile.copy()
+                # for lists like checkers, we can just overwrite them or append
+                for k, v in data.items():
+                    if k != "extends":
+                        merged[k] = v
+                return merged
+            return data
+            
+        except Exception as e:
+            print(f"Failed to load profile {profile_name}: {e}")
+            return {
+                "publisher": "Default",
+                "checkers": ["front_matter", "headings", "consistency", "references"]
+            }
+
+    @staticmethod
+    def save_profile(profile_name: str, profile_data: Dict[str, Any]) -> bool:
+        """Saves or updates a publisher profile configuration."""
+        configs_dir = os.path.join(get_configs_dir(), "profiles")
+        os.makedirs(configs_dir, exist_ok=True)
+        profile_path = os.path.join(configs_dir, profile_name)
+        try:
+            with open(profile_path, "w", encoding="utf-8") as f:
+                json.dump(profile_data, f, indent=2)
+            return True
+        except Exception:
+            return False

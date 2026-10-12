@@ -1,0 +1,512 @@
+import re
+from typing import List, Dict, Any, Tuple, Optional, Set
+from journal_engine.core.models import Checker, Issue, RuleExplanation
+from journal_engine.core.registry import CheckerRegistry
+from journal_engine.dom import DocumentDOM
+
+
+def is_math_or_syntax_false_positive(text: str, start: int, end: int, inner_content: str) -> bool:
+    """
+    Guards against misclassifying mathematical interval notation, array indexing,
+    or numbered lists as in-text citations.
+    """
+    clean_inner = inner_content.strip()
+    
+    # 1. Reject mathematical intervals: e.g. [0, 1], [0, 100], [-1, 1], [0.5, 1.2]
+    if clean_inner.startswith("0,") or ",0" in clean_inner or clean_inner == "0":
+        return True
+    if any(ch in clean_inner for ch in ["-", "+", "±"]) and any(neg.strip().startswith("-") for neg in clean_inner.split(",")):
+        return True
+    if "." in clean_inner:
+        return True
+
+    # 2. Reject matrix/array index access or variable indexing: e.g. x[0], matrix[i, j], f[n], arr[1]
+    if start > 0:
+        prev_char = text[start - 1]
+        if prev_char.isalnum() or prev_char in "_$'\"":
+            # Check previous word: single letter or code-like variable
+            prev_token = text[:start].split()[-1] if text[:start].split() else ""
+            if len(prev_token) == 1 and prev_token.islower():  # e.g. x[1], f[2]
+                return True
+            if any(sym in prev_token for sym in ["matrix", "array", "vec", "tensor", "dim"]):
+                return True
+
+    # 3. Reject formula lines where brackets denote evaluation intervals or coordinates
+    line_start = text.rfind("\n", 0, start)
+    line_start = 0 if line_start == -1 else line_start + 1
+    line_end = text.find("\n", end)
+    line_end = len(text) if line_end == -1 else line_end
+    line_text = text[line_start:line_end]
+
+    math_symbols = [" = ", " \\in ", " \\leq ", " \\geq ", " \\times ", " \\pm "]
+    if any(sym in line_text for sym in math_symbols):
+        # Unless words indicating prose citation are present in that line
+        prose_cues = ["study", "reported", "ref", "reference", "see", "al.", "author", "published", "according"]
+        if not any(cue in line_text.lower() for cue in prose_cues):
+            return True
+
+    return False
+
+
+def parse_numeric_citations(text: str) -> List[Dict[str, Any]]:
+    """
+    Extracts bracketed numeric citations: [1], [1, 2], [1-3], [1–5].
+    Expands ranges and multi-citations, filtering out mathematical false-positives.
+    """
+    citations = []
+    # Match [digits with separators: comma, hyphen, en-dash, em-dash, unicode minus]
+    bracket_matches = re.finditer(r'\[(\s*\d+(?:\s*[-–—−,]\s*\d+)*\s*)\]', text)
+    for m in bracket_matches:
+        inner = m.group(1).strip()
+        start, end = m.start(), m.end()
+
+        if is_math_or_syntax_false_positive(text, start, end, inner):
+            continue
+
+        raw_str = f"[{inner}]"
+        # Split commas/semicolons and expand hyphen/dash ranges
+        keys = []
+        sub_parts = re.split(r'[,;]', inner)
+        for part in sub_parts:
+            part = part.strip()
+            range_match = re.match(r'^(\d+)\s*[-–—−]\s*(\d+)$', part)
+            if range_match:
+                start_n = int(range_match.group(1))
+                end_n = int(range_match.group(2))
+                if 1 <= start_n <= end_n and (end_n - start_n) <= 50:  # Reasonable range cap
+                    for n in range(start_n, end_n + 1):
+                        keys.append(str(n))
+                else:
+                    keys.append(str(start_n))
+                    keys.append(str(end_n))
+            elif part.isdigit() and int(part) > 0:
+                keys.append(part)
+
+        if keys:
+            citations.append({
+                "type": "numeric",
+                "keys": keys,
+                "raw": raw_str,
+                "start": start,
+                "end": end
+            })
+
+    return citations
+
+
+def parse_numeric_reference(ref_text: str) -> Optional[Dict[str, Any]]:
+    """
+    Extracts a numeric bibliography entry key and body text.
+    Must start with [1], 1., or 1 followed by content.
+    """
+    cleaned = ref_text.strip()
+    match = re.match(r'^(?:\[(\d+)\]|(\d+)\.|\b(\d+)\b)\s+(.*)', cleaned)
+    if match:
+        key = match.group(1) or match.group(2) or match.group(3)
+        body = match.group(4).strip()
+        # Ensure it has substance and doesn't look like an instruction or equation
+        if len(body) > 5:
+            return {"key": key, "content": body, "raw": cleaned}
+    return None
+
+
+def parse_reference(ref_text: str) -> Tuple[List[str], str]:
+    """
+    Extracts author-date information from a reference string.
+    """
+    # Extract year: (19xx) or (20xx) or (n.d.) or (in press)
+    year_match = re.search(r'\((19\d{2}|20\d{2}|n\.d\.|in\s+press)\)', ref_text)
+    if not year_match:
+        return [], ""
+    year = year_match.group(1)
+    
+    authors_part = ref_text[:year_match.start()].strip()
+    author_names = []
+    if any(org in authors_part.lower() for org in ["unesco", "united nations", "organisation", "oecd", "world commission", "susedi"]):
+        author_names = [authors_part.strip("., ")]
+    else:
+        parts = re.split(r',|\b&\b|\band\b', authors_part)
+        for p in parts:
+            p_clean = p.strip(".,() ")
+            if p_clean and len(p_clean) > 1 and p_clean[0].isupper():
+                author_names.append(p_clean)
+                
+    return author_names, year
+
+
+def parse_citations(text: str) -> List[Tuple[str, str, str]]:
+    """
+    Extracts author-year parenthetical and narrative citations.
+    """
+    citations = []
+    
+    # 1. Parenthetical Citations: e.g. (Mathie and Wals, 2022)
+    paren_matches = re.findall(r'\(([^)]+)\)', text)
+    for block in paren_matches:
+        if any(w in block.lower() for w in ["e.g.", "i.e.", "see figure", "see table", "figure", "table"]):
+            continue
+        sub_blocks = block.split(';')
+        for sub in sub_blocks:
+            sub = sub.strip()
+            year_match = re.search(r'\b(19\d{2}|20\d{2}|n\.d\.|in\s+press)\b', sub)
+            if year_match:
+                year = year_match.group(1)
+                authors_part = sub[:year_match.start()].strip(" ,")
+                parts = re.split(r',|\b&\b|\band\b', authors_part)
+                for p in parts:
+                    p_clean = p.strip(".,() ")
+                    if "et al" in p_clean.lower():
+                        p_clean = p_clean.lower().replace("et al", "").strip()
+                    if p_clean and len(p_clean) > 1 and p_clean[0].isupper():
+                        citations.append((p_clean, year, f"({sub})"))
+
+    # 2. Narrative Citations: e.g. Cialdini et al. (1997)
+    narrative_matches = re.finditer(
+        r'\b([A-Z][a-zA-Z\u00c0-\u017f\-]+(?:\s*(?:and|&)\s*[A-Z][a-zA-Z\u00c0-\u017f\-]+|\s+et\s+al\.)?)\s*\(\s*(19\d{2}|20\d{2}|n\.d\.|in\s+press)\s*\)',
+        text
+    )
+    for m in narrative_matches:
+        author_part = m.group(1).strip()
+        year = m.group(2)
+        parts = re.split(r'\band\b|\b&\b', author_part)
+        for p in parts:
+            p_clean = p.strip(".,() ")
+            if "et al" in p_clean.lower():
+                p_clean = p_clean.lower().replace("et al", "").strip()
+            if p_clean and len(p_clean) > 1 and p_clean[0].isupper():
+                citations.append((p_clean, year, f"{author_part} ({year})"))
+                
+    return citations
+
+
+def revalidate_cross_document_citations(
+    citations: List[Dict[str, Any]],
+    bibliography: List[Dict[str, Any]],
+    completeness: str = "complete",
+    bib_status: str = "detected"
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """
+    Evaluates all collected citations against all collected bibliography entries.
+    Respects document completeness and bibliography detection state.
+    """
+    issues = []
+    total_citations = len(citations)
+    matched_count = 0
+    missing_count = 0
+    unresolved_count = 0
+
+    # Index numeric and author-date bibliography items
+    numeric_bib_keys: Set[str] = {b["key"] for b in bibliography if b.get("type") == "numeric"}
+    author_year_bib = [(b.get("authors", []), b.get("year", "")) for b in bibliography if b.get("type") == "author_year"]
+
+    for cit in citations:
+        c_type = cit.get("type", "numeric")
+        c_raw = cit.get("raw", "")
+        c_page = cit.get("page_number", 1)
+        c_para = cit.get("para_index", 0)
+
+        is_matched = False
+
+        if c_type == "numeric":
+            keys = cit.get("keys", [])
+            # All keys in the bracket must be present
+            if keys and all(k in numeric_bib_keys for k in keys):
+                is_matched = True
+        elif c_type == "author_year":
+            c_auth = cit.get("author", "").lower()
+            c_yr = cit.get("year", "")
+            for b_auths, b_yr in author_year_bib:
+                if any(c_auth in a.lower() for a in b_auths) and (c_yr == b_yr or not b_yr):
+                    is_matched = True
+                    break
+
+        if is_matched:
+            matched_count += 1
+            # Matched citations are NOT returned in issues list
+            continue
+
+        # Citation is unmatched: determine semantic outcome based on completeness & bib_status
+        if completeness != "complete":
+            # Missing pages -> Outcome is provisional
+            unresolved_count += 1
+            issues.append({
+                "rule_id": "MISSING_REFERENCE_INFORMATION",
+                "category": "References",
+                "severity": "Warning",
+                "message": f"Citation '{c_raw}' cannot be verified: document completeness is uncertain.",
+                "original": c_raw,
+                "page_number": c_page,
+                "para_index": c_para,
+                "validation_outcome": "provisional",
+                "is_provisional": True
+            })
+        elif bib_status != "detected":
+            # Document complete, but no References section found
+            unresolved_count += 1
+            issues.append({
+                "rule_id": "MISSING_REFERENCE_INFORMATION",
+                "category": "References",
+                "severity": "Warning",
+                "message": f"Citation '{c_raw}' unresolved: no References or Bibliography section was detected.",
+                "original": c_raw,
+                "page_number": c_page,
+                "para_index": c_para,
+                "validation_outcome": "unresolved",
+                "is_provisional": True
+            })
+        else:
+            # Completeness verified AND bibliography present -> Confirmed missing!
+            missing_count += 1
+            issues.append({
+                "rule_id": "MISSING_REFERENCE_INFORMATION",
+                "category": "References",
+                "severity": "Error",
+                "message": f"Citation '{c_raw}' appears on page {c_page} but is missing from the references list.",
+                "original": c_raw,
+                "page_number": c_page,
+                "para_index": c_para,
+                "validation_outcome": "confirmed_missing",
+                "is_provisional": False
+            })
+
+    stats = {
+        "total_citations": total_citations,
+        "matched_citations": matched_count,
+        "missing_citations": missing_count,
+        "unresolved_citations": unresolved_count,
+    }
+    return issues, stats
+
+
+@CheckerRegistry.register("references")
+class ReferencesChecker(Checker):
+    def check(self, dom: DocumentDOM, profile: Dict[str, Any]) -> List[Issue]:
+        issues = []
+        is_jsd = profile.get("publisher") == "JSD Journal"
+        
+        references = dom.back_matter.references
+        has_references = bool(references)
+
+        # 1. Parse bibliography entries (both numeric and author-date)
+        parsed_refs = []
+        numeric_bib_entries = {}
+        seen_refs = {}
+
+        for idx, ref in enumerate(references):
+            # Skip heading echo if present
+            if ref.strip().lower() in ["references", "bibliography", "works cited"]:
+                continue
+
+            clean_ref = re.sub(r'\s+', ' ', ref).strip().lower()
+            if clean_ref in seen_refs:
+                issues.append(Issue(
+                    rule_id="DUPLICATE_REFERENCE",
+                    category="References",
+                    severity="Warning",
+                    message="Duplicate entry found in references list.",
+                    original=ref,
+                    para_index=idx,
+                    rule_explanation=RuleExplanation(
+                        rule_id="DUPLICATE_REFERENCE",
+                        description="Checks for duplicate bibliography entries.",
+                        reason="Reference lists must not contain duplicate items."
+                    )
+                ))
+            else:
+                seen_refs[clean_ref] = idx
+
+            # Try numeric reference
+            num_ref = parse_numeric_reference(ref)
+            if num_ref:
+                numeric_bib_entries[num_ref["key"]] = (num_ref["raw"], idx)
+
+            # Try author-date reference
+            authors, year = parse_reference(ref)
+            if authors and year:
+                parsed_refs.append((authors, year, ref, idx))
+            elif not num_ref:
+                # Neither numeric nor standard author-date with year
+                issues.append(Issue(
+                    rule_id="MISSING_REFERENCE_INFORMATION",
+                    category="References",
+                    severity="Warning",
+                    message="Reference appears to be incomplete or missing publication year.",
+                    original=ref,
+                    para_index=idx,
+                    rule_explanation=RuleExplanation(
+                        rule_id="MISSING_REFERENCE_INFORMATION",
+                        description="Validates bibliographic information completeness.",
+                        reason="All references must contain a publication year in parentheses or numeric index."
+                    )
+                ))
+
+            # APA 7 ampersand rule
+            if is_jsd and " and " in ref:
+                year_match = re.search(r'\((19\d{2}|20\d{2}|n\.d\.|in\s+press)\)', ref)
+                if year_match and " and " in ref[:year_match.start()]:
+                    issues.append(Issue(
+                        rule_id="APA7_AMPERSAND",
+                        category="References",
+                        severity="Warning",
+                        message="APA 7 style requires using an ampersand (&) instead of 'and' in the reference author list.",
+                        original="and",
+                        corrected="&",
+                        para_index=idx,
+                        rule_explanation=RuleExplanation(
+                            rule_id="APA7_AMPERSAND",
+                            description="Checks for APA 7 compliant author separation.",
+                            reason="APA 7 requires '&' between the last two authors in the reference list."
+                        )
+                    ))
+
+        # 2. In-text citation cross-matching
+        body_paras = [p for p in dom.raw_paragraphs if "reference" not in p.style_name.lower() and p.text.strip().lower() != "references"]
+        body_text = " ".join([p.text for p in body_paras])
+
+        # A. Numeric citations matching
+        num_citations = parse_numeric_citations(body_text)
+        matched_num_keys = set()
+
+        for n_cit in num_citations:
+            keys = n_cit["keys"]
+            raw_str = n_cit["raw"]
+            
+            if not has_references:
+                # Partial batch without bibliography section -> Provisional
+                issues.append(Issue(
+                    rule_id="MISSING_REFERENCE_INFORMATION",
+                    category="References",
+                    severity="Warning",
+                    message=f"Citation '{raw_str}' awaits document-wide reference validation.",
+                    original=raw_str,
+                    validation_outcome="provisional",
+                    is_provisional=True,
+                    rule_explanation=RuleExplanation(
+                        rule_id="MISSING_REFERENCE_INFORMATION",
+                        description="Cross-checks citations against reference list.",
+                        reason="Provisional finding awaiting document completeness."
+                    )
+                ))
+            else:
+                unmatched_keys = [k for k in keys if k not in numeric_bib_entries]
+                if unmatched_keys:
+                    issues.append(Issue(
+                        rule_id="MISSING_REFERENCE_INFORMATION",
+                        category="References",
+                        severity="Warning",
+                        message=f"Citation '{raw_str}' appears in text but entry [{', '.join(unmatched_keys)}] is missing from references list.",
+                        original=raw_str,
+                        validation_outcome="confirmed_missing",
+                        is_provisional=False,
+                        rule_explanation=RuleExplanation(
+                            rule_id="MISSING_REFERENCE_INFORMATION",
+                            description="Cross-checks citations against reference list.",
+                            reason="All in-text citations must correspond to an entry in the bibliography."
+                        )
+                    ))
+                else:
+                    for k in keys:
+                        matched_num_keys.add(k)
+
+        # B. Author-date citations matching
+        ay_citations = parse_citations(body_text)
+        matched_ref_indices = set()
+
+        for cit_author, cit_year, cit_full in ay_citations:
+            matched_author = False
+            matched_year = False
+
+            if not has_references:
+                issues.append(Issue(
+                    rule_id="MISSING_REFERENCE_INFORMATION",
+                    category="References",
+                    severity="Warning",
+                    message=f"Citation '{cit_full}' awaits document-wide reference validation.",
+                    original=cit_full,
+                    validation_outcome="provisional",
+                    is_provisional=True,
+                    rule_explanation=RuleExplanation(
+                        rule_id="MISSING_REFERENCE_INFORMATION",
+                        description="Cross-checks citations against reference list.",
+                        reason="Provisional finding awaiting document completeness."
+                    )
+                ))
+                continue
+
+            for ref_authors, ref_year, ref_text, ref_idx in parsed_refs:
+                if any(cit_author.lower() in a.lower() for a in ref_authors):
+                    matched_author = True
+                    if cit_year == ref_year:
+                        matched_year = True
+                        matched_ref_indices.add(ref_idx)
+                        break
+
+            if not matched_author:
+                issues.append(Issue(
+                    rule_id="MISSING_REFERENCE_INFORMATION",
+                    category="References",
+                    severity="Warning",
+                    message=f"Citation '{cit_full}' appears in the text but is missing from the references list.",
+                    original=cit_full,
+                    validation_outcome="confirmed_missing",
+                    is_provisional=False,
+                    rule_explanation=RuleExplanation(
+                        rule_id="MISSING_REFERENCE_INFORMATION",
+                        description="Cross-checks citations against reference list.",
+                        reason="All in-text citations must correspond to an entry in the bibliography."
+                    )
+                ))
+            elif not matched_year:
+                ref_years = [ref_year for ref_authors, ref_year, _, _ in parsed_refs if any(cit_author.lower() in a.lower() for a in ref_authors)]
+                ref_year_str = ref_years[0] if ref_years else "Unknown"
+                issues.append(Issue(
+                    rule_id="DISCREPANCY",
+                    category="References",
+                    severity="Warning",
+                    message=f"Citation discrepancy: In-text citation has '{cit_author} ({cit_year})' but references list has '{cit_author} ({ref_year_str})'.",
+                    original=cit_full,
+                    validation_outcome="discrepancy",
+                    is_provisional=False,
+                    rule_explanation=RuleExplanation(
+                        rule_id="DISCREPANCY",
+                        description="Checks for author/year citation mismatches.",
+                        reason="Author names and publication years must match between text citations and reference lists."
+                    )
+                ))
+
+        # 3. Report uncited references in bibliography (only in full document mode)
+        if has_references and not getattr(dom, "is_selection", False):
+            # Numeric uncited
+            for k, (ref_str, ref_idx) in numeric_bib_entries.items():
+                if k not in matched_num_keys:
+                    issues.append(Issue(
+                        rule_id="UNCITED_REFERENCE",
+                        category="References",
+                        severity="Warning",
+                        message=f"Reference [{k}] is listed in the bibliography but does not appear to be cited in the body text.",
+                        original=ref_str,
+                        para_index=ref_idx,
+                        rule_explanation=RuleExplanation(
+                            rule_id="UNCITED_REFERENCE",
+                            description="Verifies that all bibliography entries are cited.",
+                            reason="Reference list items that are not cited in the text must be removed."
+                        )
+                    ))
+            # Author-date uncited
+            for idx, (ref_authors, ref_year, ref_text, ref_idx) in enumerate(parsed_refs):
+                if ref_idx not in matched_ref_indices:
+                    issues.append(Issue(
+                        rule_id="UNCITED_REFERENCE",
+                        category="References",
+                        severity="Warning",
+                        message=f"Reference '{ref_text[:50]}...' is listed in the bibliography but does not appear to be cited in the body text.",
+                        original=ref_text,
+                        para_index=ref_idx,
+                        rule_explanation=RuleExplanation(
+                            rule_id="UNCITED_REFERENCE",
+                            description="Verifies that all bibliography entries are cited.",
+                            reason="Reference list items that are not cited in the text must be removed."
+                        )
+                    ))
+
+        return issues
