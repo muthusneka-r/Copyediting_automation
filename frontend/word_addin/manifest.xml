@@ -68,7 +68,7 @@
     </Hosts>
     <Resources>
       <bt:Images>
-        <!-- Placeholders for icons -->
+        <!-- Copyediting Assistant Logo Icons -->
         <bt:Image id="Icon.16x16" DefaultValue="https://localhost:3000/assets/icon-16.png"/>
         <bt:Image id="Icon.32x32" DefaultValue="https://localhost:3000/assets/icon-32.png"/>
         <bt:Image id="Icon.80x80" DefaultValue="https://localhost:3000/assets/icon-80.png"/>
