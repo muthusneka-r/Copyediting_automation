@@ -1,5 +1,6 @@
 import sys
 import os
+from typing import Any
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -52,3 +53,66 @@ def test_deduplicate_whitespace_punctuation():
     
     deduped = deduplicate_issues([issue1, issue2])
     assert len(deduped) == 1
+
+
+def test_orchestrator_canonical_deduplication():
+    from journal_engine.core.orchestrator import EditorialOrchestrator
+    from journal_engine.dom import DocumentDOM, Paragraph, Run
+    from journal_engine.core.models import Issue
+
+    orch = EditorialOrchestrator({"publisher": "JSD Journal", "checkers": []})
+    issues = [
+        Issue(rule_id="AUTHOR_CASE_UPPER", category="Metadata", severity="Warning", message="Author upper", original="John Doe", para_index=1),
+        Issue(rule_id="JSD_AUTHOR_CAPS", category="Structure", severity="Warning", message="JSD author caps", original="John Doe", para_index=1),
+        Issue(rule_id="NUMBER_SPELLING_1_9", category="Numbers & Units", severity="Warning", message="Spell out 5", original="5", para_index=3),
+        Issue(rule_id="JSD_NUMBER_SPELLING_1_9", category="Numbers & Units", severity="Warning", message="Spell out 5", original="5", para_index=3),
+    ]
+
+    dom = DocumentDOM()
+    # Test deduplication directly by simulating run_pipeline's dedup logic
+    deduped = []
+    seen = set()
+    from journal_engine.core.orchestrator import CANONICAL_RULE_MAP
+    for iss in issues:
+        rule_norm = CANONICAL_RULE_MAP.get(iss.rule_id, iss.rule_id)
+        key = (iss.para_index, rule_norm, (iss.original or "").strip())
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(iss)
+
+    assert len(deduped) == 2
+    rule_ids = {i.rule_id for i in deduped}
+    assert "AUTHOR_CASE_UPPER" in rule_ids
+    assert "NUMBER_SPELLING_1_9" in rule_ids
+
+
+def test_analyze_endpoint_no_duplicate_errors():
+    from rest_framework.test import APIClient
+    client = APIClient()
+    payload = {
+        "text": "Title Here\n\nJohn Doe\n\nUniversity\n\nAbstract\nThis is the abstract.\n\nIn 5 cases, we found \"important\" results in the 19th century.",
+        "config": "jsd.json",
+        "target_language": "uk"
+    }
+    response: Any = client.post("/analyze", data=payload, format="json")
+    assert response.status_code == 200
+    results = response.json()
+
+    # Verify no rule is reported twice for the exact same paragraph and target text
+    seen = set()
+    for r in results:
+        key = (r["rule_id"], r["para_index"], r.get("original", "").strip())
+        assert key not in seen, f"Duplicate error returned in /analyze: {key}"
+        seen.add(key)
+
+    # Verify number 5, quote "important", and 19th century are flagged only once
+    num_issues = [r for r in results if r.get("original") == "5" and "NUMBER" in r["rule_id"]]
+    assert len(num_issues) == 1
+
+    quote_issues = [r for r in results if r.get("original") == '"important"']
+    assert len(quote_issues) == 1
+
+    century_issues = [r for r in results if r.get("original") == "19th century"]
+    assert len(century_issues) == 1
+

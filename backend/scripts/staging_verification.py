@@ -17,7 +17,7 @@ import sys
 BASE_URL = "http://127.0.0.1:8000"
 
 
-def make_request(endpoint: str, data: dict = None, method: str = "POST"):
+def make_request(endpoint: str, data: dict | None = None, method: str = "POST"):
     url = f"{BASE_URL}{endpoint}"
     headers = {"Content-Type": "application/json"}
     body = json.dumps(data).encode("utf-8") if data is not None else None

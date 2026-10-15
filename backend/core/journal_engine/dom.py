@@ -110,3 +110,5 @@ class DocumentDOM(BaseModel):
     back_matter: BackMatter = Field(default_factory=BackMatter)
     raw_paragraphs: List[Paragraph] = []
     document_metadata: Dict[str, Any] = Field(default_factory=dict)
+    is_selection: bool = False
+    analysis_scope: str = "full_document"

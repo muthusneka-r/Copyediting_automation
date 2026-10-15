@@ -1,3 +1,4 @@
+import os
 import re
 import uuid
 import logging
@@ -16,6 +17,135 @@ try:
 except ImportError:
     genai = None
     genai_types = None
+
+
+import difflib
+
+# Module-level spell checker instance for typo vs distinct-word validation
+_GLOBAL_SPELL_CHECKER = None
+
+def _get_spell_checker():
+    global _GLOBAL_SPELL_CHECKER
+    if _GLOBAL_SPELL_CHECKER is None:
+        try:
+            from spellchecker import SpellChecker
+            _GLOBAL_SPELL_CHECKER = SpellChecker(language="en", distance=1)
+        except Exception:
+            _GLOBAL_SPELL_CHECKER = False
+    return _GLOBAL_SPELL_CHECKER
+
+
+# Known high-risk homoglyphs, paronyms, and confusables with different lexical meanings.
+# High string similarity (>= 0.72) between these words must NEVER be accepted as a typo fix.
+CONFUSABLE_WORD_PAIRS = {
+    frozenset({"patient", "patent"}),
+    frozenset({"affect", "effect"}),
+    frozenset({"adverse", "averse"}),
+    frozenset({"casual", "causal"}),
+    frozenset({"trial", "trail"}),
+    frozenset({"discrete", "discreet"}),
+    frozenset({"principal", "principle"}),
+    frozenset({"moral", "morale"}),
+    frozenset({"complement", "compliment"}),
+    frozenset({"precede", "proceed"}),
+    frozenset({"eligible", "illegible"}),
+    frozenset({"access", "excess"}),
+    frozenset({"accept", "except"}),
+    frozenset({"adopt", "adapt"}),
+    frozenset({"allusion", "illusion"}),
+    frozenset({"elicit", "illicit"}),
+    frozenset({"eminent", "imminent"}),
+    frozenset({"perspective", "prospective"}),
+    frozenset({"respectfully", "respectively"}),
+    frozenset({"censor", "sensor"}),
+    frozenset({"stationary", "stationery"}),
+    frozenset({"capital", "capitol"}),
+    frozenset({"assure", "ensure"}),
+    frozenset({"ensure", "insure"}),
+    frozenset({"counsel", "council"}),
+}
+
+# Anatomical, physiological, biochemical, and dimensional prefix oppositions.
+# Substituting one for another fundamentally alters diagnoses or scientific mechanisms.
+PREFIX_OPPOSITIONS = [
+    ("hyper", "hypo"),
+    ("micro", "macro"),
+    ("intra", "inter"),
+    ("intra", "extra"),
+    ("endo", "exo"),
+    ("pre", "post"),
+    ("ante", "post"),
+    ("super", "sub"),
+    ("supra", "infra"),
+    ("pro", "anti"),
+    ("homo", "hetero"),
+    ("poly", "mono"),
+    ("afferent", "efferent"),
+]
+
+# Closed-class function words that carry heavy semantic / logical load.
+# Substituting these alters quantifiers, inclusion/exclusion, certainty, or temporal sequence.
+SEMANTIC_FUNCTION_WORDS = {
+    "all", "every", "each", "both", "either", "neither", "none", "no", "some", "any", "few", "fewer",
+    "many", "several", "much", "most", "with", "without", "including", "excluding", "except",
+    "may", "might", "could", "can", "must", "will", "shall", "should", "would",
+    "before", "after", "prior", "post", "during", "since", "until", "while",
+    "more", "less", "greater", "lesser", "above", "below", "over", "under"
+}
+
+IRREGULAR_FORMS = [
+    {"see", "saw", "seen", "seeing", "sees"},
+    {"go", "went", "gone", "going", "goes"},
+    {"be", "was", "were", "been", "being", "is", "am", "are"},
+    {"have", "has", "had", "having"},
+    {"do", "does", "did", "done", "doing"},
+    {"show", "showed", "shown", "showing", "shows"},
+    {"take", "took", "taken", "taking", "takes"},
+    {"make", "made", "making", "makes"},
+    {"find", "found", "finding", "finds"},
+    {"give", "gave", "given", "giving", "gives"},
+    {"datum", "data"},
+    {"criterion", "criteria"},
+    {"phenomenon", "phenomena"},
+    {"analysis", "analyses"},
+    {"hypothesis", "hypotheses"},
+    {"stimulus", "stimuli"},
+    {"index", "indices", "indexes"},
+    {"formula", "formulae", "formulas"},
+    {"matrix", "matrices"},
+    {"appendix", "appendices"},
+    {"radius", "radii"},
+]
+
+def _extract_morphological_stems(w: str) -> Set[str]:
+    res = {w}
+    for suff in ["ing", "ed", "es", "s", "ly", "er", "est", "tion", "sion", "ment", "able", "ible"]:
+        if w.endswith(suff) and len(w) > len(suff) + 2:
+            res.add(w[:-len(suff)])
+            if suff in ("ing", "ed", "er", "able"):
+                res.add(w[:-len(suff)] + "e")
+    return res
+
+
+def _damerau_levenshtein(s1: str, s2: str) -> int:
+    """Compute true Damerau-Levenshtein distance (insertions, deletions, substitutions, transpositions)."""
+    d = {}
+    len1, len2 = len(s1), len(s2)
+    for i in range(-1, len1 + 1):
+        d[(i, -1)] = i + 1
+    for j in range(-1, len2 + 1):
+        d[(-1, j)] = j + 1
+    for i in range(len1):
+        for j in range(len2):
+            cost = 0 if s1[i] == s2[j] else 1
+            d[(i, j)] = min(
+                d[(i - 1, j)] + 1,
+                d[(i, j - 1)] + 1,
+                d[(i - 1, j - 1)] + cost
+            )
+            if i > 0 and j > 0 and s1[i] == s2[j - 1] and s1[i - 1] == s2[j]:
+                d[(i, j)] = min(d[(i, j)], d[(i - 2, j - 2)] + cost)
+    return d[(len1 - 1, len2 - 1)]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -167,7 +297,6 @@ class SpellingHandler(BaseHandler):
         self.llm_handler = llm_handler
 
         # Load semantic ambiguous words
-        import os
         from journal_engine.core.rules_db import get_configs_dir
         config_dir = os.path.join(get_configs_dir(), "language")
         self.ambiguous_words = set()
@@ -231,7 +360,6 @@ class SpellingHandler(BaseHandler):
         # Load publisher-specific vocabulary if available
         publisher_name = (profile or {}).get("publisher", "").lower()
         if "unisc" in publisher_name or "risepoint" in publisher_name:
-            import os, json
             from journal_engine.core.rules_db import get_configs_dir
             config_dir = os.path.join(get_configs_dir(), "language")
             unisc_vocab_path = os.path.join(config_dir, "unisc_vocabulary.json")
@@ -662,7 +790,7 @@ class GeminiLLMHandler(BaseHandler):
         On API failure, returns decision=MANUAL_REVIEW with reason starting with '[API_FAILURE]'
         so callers can distinguish this from a genuine Gemini ambiguity decision.
         """
-        if getattr(self, 'client', None) is None:
+        if self.client is None or genai_types is None:
             return {
                 "decision": "MANUAL_REVIEW",
                 "confidence": 0,
@@ -719,7 +847,13 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
                     response_mime_type="application/json",
                 )
             )
-            raw_text = response.text.strip()
+            raw_text = (response.text or "").strip()
+            if not raw_text:
+                return {
+                    "decision": "MANUAL_REVIEW",
+                    "confidence": 0,
+                    "reason": "[API_FAILURE] Empty response from Gemini model."
+                }
             # The SDK sometimes wraps JSON in a markdown block even with application/json
             if raw_text.startswith("```json"):
                 raw_text = raw_text.replace("```json", "", 1).replace("```", "").strip()
@@ -756,12 +890,831 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
                 "reason": f"[API_FAILURE] {error_class}: {api_message}"
             }
 
+    def match_citation_to_references(
+        self,
+        citation: Dict[str, Any],
+        references: List[Dict[str, Any]],
+        context_sentence: str = ""
+    ) -> Dict[str, Any]:
+        """
+        Uses Gemini to suggest candidate matches for difficult citation-to-reference cases,
+        including organization-name variants, author-name variations, and formatting differences.
+        Requires evidence from an actual extracted reference entry before resolving a citation.
+
+        Returns a dict:
+        {
+            "decision": "MATCHED" | "NO_MATCH" | "AMBIGUOUS" | "NEEDS_REVIEW",
+            "matched_index": int or None,
+            "confidence": float,
+            "evidence": str or None,
+            "reason": str
+        }
+        """
+        if not references:
+            return {
+                "decision": "NO_MATCH",
+                "matched_index": None,
+                "confidence": 0.0,
+                "evidence": None,
+                "reason": "No extracted reference entries available."
+            }
+
+        if self.client is None or genai_types is None:
+            return {
+                "decision": "NO_MATCH",
+                "matched_index": None,
+                "confidence": 0.0,
+                "evidence": None,
+                "reason": "[API_FAILURE] Gemini client not initialised (no API key provided)."
+            }
+
+        _MODEL = "gemini-2.0-flash"
+        condition_id = "AI_CITATION_MATCH"
+        cit_raw = citation.get("raw", "")
+        cit_author = citation.get("author", "")
+        cit_year = citation.get("year", "")
+        item_id = f"cit_match_{cit_author}_{cit_year}_{len(references)}"
+
+        # Check cached decision if document_id is present
+        if self.document_id:
+            try:
+                from journal_engine.tracking.tracker import AnalysisTracker
+                c_map, _ = AnalysisTracker.lookup_cached_records(
+                    document_id=self.document_id,
+                    items=[{"id": item_id, "text": cit_raw}],
+                    condition_id=condition_id,
+                    condition_version=self.condition_version,
+                )
+                if item_id in c_map and c_map[item_id]:
+                    cached_val = c_map[item_id]
+                    if isinstance(cached_val, dict):
+                        return cached_val
+                    elif isinstance(cached_val, list) and len(cached_val) > 0:
+                        return cached_val[0]
+            except Exception as e:
+                logger.debug("Citation match cache lookup failed: %s", e)
+
+        # Build candidate reference summaries for prompt (index, raw text, author, year)
+        refs_for_prompt = []
+        for idx, r in enumerate(references):
+            refs_for_prompt.append({
+                "index": idx,
+                "raw": r.get("raw", "") if isinstance(r, dict) else str(r),
+                "author": r.get("first_author", "") if isinstance(r, dict) else "",
+                "year": r.get("year", "") if isinstance(r, dict) else ""
+            })
+
+        prompt = f"""
+You are an expert academic editor matching in-text citations to reference list entries.
+Analyze the following in-text citation and list of candidate reference entries from a manuscript.
+Consider:
+1. Organization name variants or acronyms (e.g. "UNESCO" vs "United Nations Educational, Scientific and Cultural Organization", "WHO" vs "World Health Organization").
+2. Author name variations (e.g. particles like "de la", "van der", compound surnames, abbreviation differences).
+3. Formatting variations or year discrepancies.
+
+In-text Citation:
+- Raw citation text: "{cit_raw}"
+- Extracted Author/Org: "{cit_author}"
+- Extracted Year: "{cit_year}"
+- Context: "{context_sentence}"
+
+Candidate Reference Entries:
+{json.dumps(refs_for_prompt, indent=2)}
+
+Rules:
+1. Require concrete evidence from the reference entry text itself linking it to the citation.
+2. If the citation is for an organization (e.g. UNESCO), do NOT match a different organization (e.g. UNICEF, World Bank).
+3. If multiple entries could match or the match is ambiguous, return "decision": "AMBIGUOUS".
+4. If no candidate matches, return "decision": "NO_MATCH".
+5. If exactly one candidate matches with high confidence, return "decision": "MATCHED", specifying "matched_index", "confidence" (0.0 to 1.0), and the exact "evidence" snippet extracted from that reference entry.
+
+JSON FORMAT ONLY:
+{{
+  "decision": "MATCHED" | "NO_MATCH" | "AMBIGUOUS" | "NEEDS_REVIEW",
+  "matched_index": <integer index or null>,
+  "confidence": <float between 0.0 and 1.0>,
+  "evidence": "<exact excerpt from the matched reference entry or null>",
+  "reason": "<concise explanation>"
+}}
+"""
+        try:
+            response = self.client.models.generate_content(
+                model=_MODEL,
+                contents=prompt,
+                config=genai_types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                )
+            )
+            raw_text = (response.text or "").strip()
+            if not raw_text:
+                return {
+                    "decision": "NO_MATCH",
+                    "matched_index": None,
+                    "confidence": 0.0,
+                    "evidence": None,
+                    "reason": "Empty response from Gemini."
+                }
+            if raw_text.startswith("```json"):
+                raw_text = raw_text.replace("```json", "", 1).replace("```", "").strip()
+            elif raw_text.startswith("```"):
+                raw_text = raw_text.replace("```", "", 1).replace("```", "").strip()
+            parsed = json.loads(raw_text)
+
+            if self.document_id and parsed.get("decision") in ("MATCHED", "NO_MATCH", "AMBIGUOUS", "NEEDS_REVIEW"):
+                try:
+                    from journal_engine.tracking.tracker import AnalysisTracker
+                    AnalysisTracker.record_completed_batch(
+                        document_id=self.document_id,
+                        batch_items=[{"id": item_id, "text": cit_raw}],
+                        results_by_id={item_id: [parsed]},
+                        condition_id=condition_id,
+                        condition_version=self.condition_version,
+                        model_name=_MODEL,
+                    )
+                except Exception as e:
+                    logger.debug("Failed to record citation match result: %s", e)
+
+            return parsed
+        except Exception as e:
+            error_class = e.__class__.__name__
+            status_code = getattr(e, "code", "N/A")
+            api_message = getattr(e, "message", str(e))
+            logger.warning(
+                "Gemini citation matching failed [%s] HTTP=%s model=%s: %s",
+                error_class, status_code, _MODEL, api_message
+            )
+            return {
+                "decision": "NO_MATCH",
+                "matched_index": None,
+                "confidence": 0.0,
+                "evidence": None,
+                "reason": f"[API_FAILURE] {error_class}: {api_message}"
+            }
+
+    @staticmethod
+    def validate_copy_editing_scope(
+        original: str, revised: str, explanation: Optional[str] = None
+    ) -> Tuple[bool, str, Optional[str]]:
+        """
+        Validates that an LLM revision complies with strict copy-editing rules:
+        - No paraphrasing or sentence rewriting
+        - No sentence or paragraph reordering
+        - No stylistic polishing or smoothing transitions
+        - Only minimal, meaning-preserving fixes (grammar, spelling, articles, prepositions, punctuation)
+        - Guard against polarity/negation reversals, statistical/directional antonyms,
+          temporal sequence changes, quantifier scope alterations, and certainty inflation.
+        - Support legitimate multi-token grammar, spelling, and function-word fixes.
+
+        Returns:
+            (is_permitted, reason, query_fallback)
+        """
+        if not original or not revised or original.strip() == revised.strip():
+            return True, "No meaningful change", None
+
+        import difflib
+
+        # Helper to construct context-aware snippet
+        def _get_snippet(s: str) -> str:
+            return s[:80] + ("..." if len(s) > 80 else "")
+
+        def _split_sentences(s: str) -> List[str]:
+            protected = re.sub(r'\b(Dr|Mr|Mrs|Ms|Prof|et al|i\.e|e\.g|Fig|Figs|Eq|Eqs|Ref|Refs|No|Vol|vs|etc)\.', r'\1<DOT>', s, flags=re.IGNORECASE)
+            return [p.replace('<DOT>', '.').strip() for p in re.split(r'(?<=[.!?])\s+', protected) if p.strip()]
+
+        orig_sentences = _split_sentences(original.strip())
+        rev_sentences = _split_sentences(revised.strip())
+
+        orig_words = re.findall(r'\b\w+\b', original.lower())
+        rev_words = re.findall(r'\b\w+\b', revised.lower())
+
+        if not orig_words or not rev_words:
+            return True, "No alphabetic tokens to compare", None
+
+        # ── 1. POLARITY & NEGATION INVERSION CHECK ──
+        # A copy editor must never invert a claim by adding/removing negation
+        negation_tokens = {"not", "no", "never", "none", "neither", "nor", "cannot", "without", "hardly", "scarcely", "barely"}
+        orig_negs = [w for w in orig_words if w in negation_tokens]
+        rev_negs = [w for w in rev_words if w in negation_tokens]
+        if orig_negs != rev_negs:
+            snippet = _get_snippet(original)
+            query = (
+                f"Author: In the sentence '{snippet}', please confirm whether the statement should be "
+                "positive or negative, as the proposed edit alters the polarity of your claim."
+            )
+            return False, "Meaning alteration: Negation/polarity token added or removed", query
+
+        # ── 2. CORE STATISTICAL / DIRECTIONAL / DOMAIN MEANING CHECKS ──
+        # Prevent subtle meaning changes that retain high token similarity
+        meaning_checks = [
+            (
+                "Core directional or statistical antonym swapped",
+                {"increase", "increased", "increases", "increasing"},
+                {"decrease", "decreased", "decreases", "decreasing"},
+                "Author: In the sentence '{snippet}', please confirm whether '{w_orig}' or '{w_rev}' reflects your intended finding, as the edit alters key directional terminology."
+            ),
+            (
+                "Core comparative terminology swapped",
+                {"higher", "highest"},
+                {"lower", "lowest"},
+                "Author: In the sentence '{snippet}', please confirm whether '{w_orig}' or '{w_rev}' reflects your intended finding, as the edit alters key comparative terminology."
+            ),
+            (
+                "Outcome polarity swapped",
+                {"positive", "positively"},
+                {"negative", "negatively"},
+                "Author: In the sentence '{snippet}', please confirm whether the finding is '{w_orig}' or '{w_rev}', as the edit alters the reported outcome."
+            ),
+            (
+                "Statistical hypothesis outcome swapped",
+                {"accept", "accepted", "acceptance"},
+                {"reject", "rejected", "rejection"},
+                "Author: In the sentence '{snippet}', please confirm whether the hypothesis was '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Statistical significance swapped",
+                {"significant", "significantly"},
+                {"insignificant", "insignificantly"},
+                "Author: In the sentence '{snippet}', please confirm whether the result was '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Presence/absence outcome swapped",
+                {"present", "presence"},
+                {"absent", "absence"},
+                "Author: In the sentence '{snippet}', please confirm whether the factor was '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Efficacy / treatment outcome swapped",
+                {"effective", "effectively", "efficacy"},
+                {"ineffective", "ineffectively", "inefficacy"},
+                "Author: In the sentence '{snippet}', please confirm whether the treatment was '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Validity outcome swapped",
+                {"valid", "validity"},
+                {"invalid", "invalidity"},
+                "Author: In the sentence '{snippet}', please confirm whether the findings are '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Temporal sequence or clinical stage inverted",
+                {"before", "prior"},
+                {"after", "post", "subsequent"},
+                "Author: In the sentence '{snippet}', please confirm whether the stage is '{w_orig}' or '{w_rev}', as the proposed edit alters the chronological sequence."
+            ),
+            (
+                "Clinical procedure timing inverted",
+                {"preoperative", "preoperatively", "pre-operative"},
+                {"postoperative", "postoperatively", "post-operative"},
+                "Author: In the sentence '{snippet}', please confirm whether the intervention is '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Quantifier scope altered",
+                {"all", "every"},
+                {"some", "few", "minority"},
+                "Author: In the sentence '{snippet}', please confirm whether your finding applies to '{w_orig}' or '{w_rev}', as the edit alters the scope of your claim."
+            ),
+            (
+                "Quantifier majority/minority altered",
+                {"majority", "most"},
+                {"minority", "few"},
+                "Author: In the sentence '{snippet}', please confirm whether your finding applies to '{w_orig}' or '{w_rev}', as the edit alters the proportion reported."
+            ),
+            (
+                "Inclusion / exclusion criteria swapped",
+                {"include", "includes", "included", "including", "inclusive"},
+                {"exclude", "excludes", "excluded", "excluding", "exclusive"},
+                "Author: In the sentence '{snippet}', please confirm whether the criteria '{w_orig}' or '{w_rev}', as the edit alters the study criteria."
+            ),
+            (
+                "Epistemic certainty of scientific claim altered",
+                {"suggest", "suggests", "suggested", "suggesting", "may", "might", "could", "indicate", "indicates", "indicated"},
+                {"prove", "proves", "proved", "proving"},
+                "Author: In the sentence '{snippet}', please confirm whether you intend to state '{w_orig}' or '{w_rev}', as this alters the epistemic certainty of your claim."
+            ),
+            (
+                "Scientific mechanism or biological effect swapped",
+                {"stimulate", "stimulates", "stimulated", "stimulating"},
+                {"inhibit", "inhibits", "inhibited", "inhibiting", "inhibition"},
+                "Author: In the sentence '{snippet}', please confirm whether the mechanism is '{w_orig}' or '{w_rev}', as the edit alters key scientific findings."
+            ),
+            (
+                "Gene or protein regulation direction swapped",
+                {"upregulate", "upregulates", "upregulated", "upregulation"},
+                {"downregulate", "downregulates", "downregulated", "downregulation"},
+                "Author: In the sentence '{snippet}', please confirm whether the regulation is '{w_orig}' or '{w_rev}', as the edit alters reported expression levels."
+            ),
+            (
+                "Biological proliferation or response direction swapped",
+                {"promote", "promotes", "promoted", "promoting"},
+                {"suppress", "suppresses", "suppressed", "suppressing", "suppression"},
+                "Author: In the sentence '{snippet}', please confirm whether the factor '{w_orig}' or '{w_rev}' the response."
+            ),
+            (
+                "Kinetic or metabolic rate direction swapped",
+                {"accelerate", "accelerates", "accelerated", "accelerating"},
+                {"decelerate", "decelerates", "decelerated", "decelerating"},
+                "Author: In the sentence '{snippet}', please confirm whether the rate was '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Receptor pharmacodynamics swapped",
+                {"agonist", "agonists"},
+                {"antagonist", "antagonists"},
+                "Author: In the sentence '{snippet}', please confirm whether the compound functions as an '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Activation state swapped",
+                {"activate", "activates", "activated", "activation"},
+                {"inactivate", "inactivates", "inactivated", "inactivation", "deactivate", "deactivates"},
+                "Author: In the sentence '{snippet}', please confirm whether the pathway was '{w_orig}' or '{w_rev}'."
+            ),
+            (
+                "Comparative relationship or inequality swapped",
+                {"more", "greater", "higher", "above", "over", ">", "≥", ">="},
+                {"less", "fewer", "lower", "below", "under", "<", "≤", "<="},
+                "Author: In the sentence '{snippet}', please confirm whether '{w_orig}' or '{w_rev}' reflects your intended finding, as the edit alters comparative direction or inequality."
+            ),
+            (
+                "Inclusion or exclusion relationship swapped",
+                {"with", "including", "inclusive"},
+                {"without", "excluding", "exclusive", "except"},
+                "Author: In the sentence '{snippet}', please confirm whether '{w_orig}' or '{w_rev}' applies, as the edit alters study criteria or condition."
+            ),
+            (
+                "Physiological or anatomical condition polarity swapped",
+                {"hypertension", "hyperglycemia", "hyperthyroidism", "hypercalcemia", "hyperkalemia", "hypernatremia", "hyperthermia", "hyperoxia", "hyperplasia", "hypertrophy", "hyperactive", "hypervolemia"},
+                {"hypotension", "hypoglycemia", "hypothyroidism", "hypocalcemia", "hypokalemia", "hyponatremia", "hypothermia", "hypoxia", "hypoplasia", "hypotrophy", "hypoactive", "hypovolemia"},
+                "Author: In the sentence '{snippet}', please confirm whether '{w_orig}' or '{w_rev}' reflects your intended clinical diagnosis or finding."
+            ),
+        ]
+        for label, set_a, set_b, q_tpl in meaning_checks:
+            w_a_orig = next((w for w in orig_words if w in set_a), None)
+            w_b_orig = next((w for w in orig_words if w in set_b), None)
+            w_a_rev = next((w for w in rev_words if w in set_a), None)
+            w_b_rev = next((w for w in rev_words if w in set_b), None)
+            if (w_a_orig and w_b_rev and not w_b_orig) or (w_b_orig and w_a_rev and not w_a_orig):
+                w_orig = w_a_orig or w_b_orig
+                w_rev = w_b_rev or w_a_rev
+                snippet = _get_snippet(original)
+                query = q_tpl.format(snippet=snippet, w_orig=w_orig, w_rev=w_rev)
+                return False, f"Meaning alteration: {label}", query
+
+        # ── 2b. NUMERICAL & QUANTITATIVE DATA INVARIANCE CHECK ──
+        # Quantitative data (dosages, sample sizes, p-values, temperatures, measurements, units, percentages)
+        # must never be altered or swapped.
+        # Journal style conversion between digits and words (e.g., '4' <-> 'four' for numbers 1-9,
+        # or '19th' <-> 'nineteenth' for centuries) is permitted, but the numerical value and unit must match in order.
+        num_word_map = {
+            "zero": 0.0, "one": 1.0, "two": 2.0, "three": 3.0, "four": 4.0,
+            "five": 5.0, "six": 6.0, "seven": 7.0, "eight": 8.0, "nine": 9.0, "ten": 10.0,
+            "eleven": 11.0, "twelve": 12.0, "thirteen": 13.0, "fourteen": 14.0, "fifteen": 15.0,
+            "sixteen": 16.0, "seventeen": 17.0, "eighteen": 18.0, "nineteen": 19.0, "twenty": 20.0,
+            "first": 1.0, "second": 2.0, "third": 3.0, "fourth": 4.0, "fifth": 5.0,
+            "sixth": 6.0, "seventh": 7.0, "eighth": 8.0, "ninth": 9.0, "tenth": 10.0,
+            "eleventh": 11.0, "twelfth": 12.0, "thirteenth": 13.0, "fourteenth": 14.0,
+            "fifteenth": 15.0, "sixteenth": 16.0, "seventeenth": 17.0, "eighteenth": 18.0,
+            "nineteenth": 19.0, "twentieth": 20.0, "twenty-first": 21.0
+        }
+        standard_units = {
+            "cm", "mm", "m", "km", "kg", "g", "mg", "ug", "μg", "ng", "l", "ml", "ul", "μl",
+            "mol", "mmol", "umol", "μmol", "nmol", "pmol", "hz", "khz", "mhz", "ghz",
+            "v", "mv", "pa", "kpa", "mpa", "sec", "min", "hr", "day", "days", "week", "weeks",
+            "month", "months", "year", "years", "percent", "%", "bpm", "mmhg", "c", "f"
+        }
+        sorted_units = sorted([u for u in standard_units if u != "%"], key=len, reverse=True)
+        unit_alt = "|".join(sorted_units)
+        num_pat = rf'(?<![A-Za-z0-9_])([+\-\u2212\u2013]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)(?:th|st|nd|rd)?(?:\s*([%°]?(?:{unit_alt})\b|%|°c|°f))?'
+        sorted_words = sorted(num_word_map.keys(), key=len, reverse=True)
+        word_pat = rf'\b(' + '|'.join(sorted_words) + rf')(?:\s*([%°]?(?:{unit_alt})\b|%|°c|°f))?\b'
+
+        def _extract_numeric_tokens(text: str) -> List[Tuple[float, str]]:
+            tokens = []
+            for m in re.finditer(num_pat, text, re.IGNORECASE):
+                try:
+                    val_str = m.group(1).replace('\u2212', '-').replace('\u2013', '-')
+                    val = float(val_str)
+                    u = (m.group(2) or "").lower().lstrip("°")
+                    if u in ("percent", "%"):
+                        u = "%"
+                    elif u not in standard_units:
+                        u = ""
+                    end_pos = m.end(2) if m.group(2) else m.end(1)
+                    tokens.append({"start": m.start(), "end": end_pos, "val": val, "unit": u})
+                except ValueError:
+                    pass
+
+            for m in re.finditer(word_pat, text.lower()):
+                val = num_word_map[m.group(1)]
+                u = (m.group(2) or "").lower().lstrip("°")
+                if u in ("percent", "%"):
+                    u = "%"
+                elif u not in standard_units:
+                    u = ""
+                end_pos = m.end(2) if m.group(2) else m.end(1)
+                tokens.append({"start": m.start(), "end": end_pos, "val": val, "unit": u})
+
+            tokens.sort(key=lambda x: x["start"])
+            coord_sep_pat = re.compile(r'^\s*(?:[,;/\-–—]|and|or|to|\+/-|±)\s*(?:and|or)?\s*$', re.IGNORECASE)
+            for i in range(len(tokens) - 2, -1, -1):
+                curr = tokens[i]
+                nxt = tokens[i + 1]
+                if not curr["unit"] and nxt["unit"]:
+                    sep = text[curr["end"]:nxt["start"]]
+                    if coord_sep_pat.match(sep):
+                        curr["unit"] = nxt["unit"]
+
+            return [(t["val"], t["unit"]) for t in tokens]
+
+        orig_nums = _extract_numeric_tokens(original)
+        rev_nums = _extract_numeric_tokens(revised)
+        if orig_nums != rev_nums:
+            snippet = _get_snippet(original)
+            query = (
+                f"Author: In the sentence '{snippet}', please confirm your intended numerical data/findings, "
+                "as the proposed edit alters numerical values, signs, units, or data ordering."
+            )
+            return False, "Meaning alteration: Numerical values, units, or quantitative data altered", query
+
+        # ── 2c. MATHEMATICAL INEQUALITY / DIRECTION INVARIANCE CHECK ──
+        # Direction of inequality (< vs >, ≤ vs ≥, less than vs greater than) must never be inverted
+        orig_ineq = re.findall(r'[<>≤≥]|(?:less|greater)\s+than', original.lower())
+        rev_ineq = re.findall(r'[<>≤≥]|(?:less|greater)\s+than', revised.lower())
+        if orig_ineq != rev_ineq:
+            snippet = _get_snippet(original)
+            query = (
+                f"Author: In the sentence '{snippet}', please confirm whether '{orig_ineq}' or '{rev_ineq}' reflects "
+                "your finding, as the edit alters mathematical inequality or comparison."
+            )
+            return False, "Meaning alteration: Mathematical inequality direction (< vs >) inverted", query
+
+        # ── 3. EXPLICIT CLARITY / FRAGMENT CHECK ──
+        # If the editor/LLM explicitly determined that the sentence is a fragment or discrepancy,
+        # speculative rewriting violates copy-editing policy; an Author Query must be raised instead.
+        expl_low = (explanation or "").lower() if explanation else ""
+        if "fragment" in expl_low or "incomplete" in expl_low:
+            snippet = _get_snippet(original)
+            query = f"Author: The sentence '{snippet}' appears to be incomplete. Please check and provide the missing text or clarify your intended meaning."
+            return False, "Sentence fragment/incomplete: requires author clarification rather than speculative rewriting", query
+        if "contradiction" in expl_low or "discrepancy" in expl_low:
+            snippet = _get_snippet(original)
+            query = f"Author: There appears to be a discrepancy in '{snippet}'. Please check and clarify."
+            return False, "Discrepancy/contradiction: requires author clarification rather than speculative rewriting", query
+
+        # Helper to decide if an author query is genuinely needed upon rejection
+        def _build_targeted_query(snippet_text: str) -> Optional[str]:
+            if not expl_low:
+                return None
+            is_unclear = any(
+                kw in expl_low for kw in [
+                    "unclear", "ambiguous", "incoherent", "fragment", "incomplete",
+                    "confusing", "contradiction", "discrepancy", "syntax error"
+                ]
+            )
+            if not is_unclear:
+                return None
+
+            if "fragment" in expl_low or "incomplete" in expl_low:
+                return f"Author: The sentence '{snippet_text}' appears to be incomplete. Please check and provide the missing text or clarify your intended meaning."
+            elif "contradiction" in expl_low or "discrepancy" in expl_low:
+                return f"Author: There appears to be a discrepancy in '{snippet_text}'. Please check and clarify."
+            elif "referent" in expl_low or "unclear reference" in expl_low or "ambiguous reference" in expl_low:
+                return f"Author: In the sentence '{snippet_text}', please clarify the reference."
+            else:
+                return f"Author: The sense of the sentence '{snippet_text}' seems to be unclear. Please, therefore, consider rephrasing it for better clarity."
+
+        # ── 4. SHORT SENTENCE TOLERANCE ──
+        # In very short sentences (<= 5 words), changing 1 word (e.g. 'was' -> 'were' or 'colour' -> 'color')
+        # drops mathematical similarity ratio to ~0.67, but is a legitimate minimal fix.
+        # However, substituting content words (e.g. drug names, nouns, cohort entities) is strictly prohibited.
+        if len(orig_words) <= 5 and len(rev_words) <= 5:
+            diff_orig = [w for w in orig_words if w not in rev_words]
+            diff_rev = [w for w in rev_words if w not in orig_words]
+            if len(diff_orig) <= 1 and len(diff_rev) <= 1:
+                w1 = diff_orig[0] if diff_orig else ""
+                w2 = diff_rev[0] if diff_rev else ""
+                if not w1 and not w2:
+                    return True, "No token difference", None
+                
+                function_words_short = {
+                    "a", "an", "the", "in", "on", "at", "of", "to", "for", "with", "by", "from",
+                    "as", "into", "through", "during", "is", "are", "was", "were", "be", "been",
+                    "being", "have", "has", "had", "do", "does", "did", "that", "which", "who",
+                    "whom", "this", "these", "those", "it", "its", "they", "them", "their", "and", "or", "but"
+                }
+                # Disallow high-risk confusables / paronyms in short sentences
+                if frozenset({w1.lower(), w2.lower()}) in CONFUSABLE_WORD_PAIRS:
+                    snippet = _get_snippet(original)
+                    query = _build_targeted_query(snippet)
+                    return False, f"Meaning alteration: High-risk confusable '{w1}' substituted with '{w2}' in short sentence", query
+
+                for p1, p2 in PREFIX_OPPOSITIONS:
+                    if (w1.lower().startswith(p1) and w2.lower().startswith(p2)) or (w1.lower().startswith(p2) and w2.lower().startswith(p1)):
+                        snippet = _get_snippet(original)
+                        query = _build_targeted_query(snippet)
+                        return False, f"Meaning alteration: Directional/physiological prefix '{w1}' substituted with '{w2}' in short sentence", query
+
+                if (w1.lower() in SEMANTIC_FUNCTION_WORDS or w2.lower() in SEMANTIC_FUNCTION_WORDS) and (w1.lower() != w2.lower()):
+                    snippet = _get_snippet(original)
+                    query = _build_targeted_query(snippet)
+                    return False, f"Meaning alteration: Semantic function word '{w1}' substituted with '{w2}' in short sentence", query
+
+                irregular_verbs = {
+                    frozenset({"see", "saw", "seen", "seeing", "sees"}),
+                    frozenset({"go", "went", "gone", "going", "goes"}),
+                    frozenset({"show", "showed", "shown", "showing", "shows"}),
+                    frozenset({"take", "took", "taken", "taking", "takes"}),
+                    frozenset({"make", "made", "making", "makes"}),
+                    frozenset({"find", "found", "finding", "finds"}),
+                    frozenset({"give", "gave", "given", "giving", "gives"}),
+                }
+                def _stems_short(w: str) -> Set[str]:
+                    res = {w}
+                    for suff in ["ing", "ed", "es", "s", "ly", "er", "est", "tion", "sion", "ment", "able", "ible"]:
+                        if w.endswith(suff) and len(w) > len(suff) + 2:
+                            res.add(w[:-len(suff)])
+                            if suff in ("ing", "ed", "er", "able"):
+                                res.add(w[:-len(suff)] + "e")
+                    return res
+
+                is_verb_inflection = (
+                    any(w1.lower() in g and w2.lower() in g for g in irregular_verbs)
+                    or bool(_stems_short(w1.lower()).intersection(_stems_short(w2.lower())))
+                )
+                is_spelling = False
+                w1_norm = w1.lower().replace("ize", "ise").replace("yze", "yse").replace("our", "or").replace("re", "er").replace("ll", "l").replace("ce", "se")
+                w2_norm = w2.lower().replace("ize", "ise").replace("yze", "yse").replace("our", "or").replace("re", "er").replace("ll", "l").replace("ce", "se")
+                if w1_norm == w2_norm:
+                    is_spelling = True
+                else:
+                    sp = _get_spell_checker()
+                    if sp:
+                        w1_known = w1.lower() in sp.word_frequency
+                        w2_known = w2.lower() in sp.word_frequency
+                        if not w1_known and w2_known and len(w1) >= 4 and len(w2) >= 4:
+                            dist = _damerau_levenshtein(w1.lower(), w2.lower())
+                            if dist == 1:
+                                is_spelling = True
+                            elif dist == 2 and len(w1) >= 7 and difflib.SequenceMatcher(None, w1.lower(), w2.lower()).ratio() >= 0.80:
+                                is_spelling = True
+
+                if (w1 in function_words_short or not w1) and (w2 in function_words_short or not w2):
+                    return True, "Permitted minimal grammar correction in short sentence", None
+                if is_verb_inflection or is_spelling:
+                    return True, "Permitted minimal spelling/inflection correction in short sentence", None
+
+                # Check numerical equivalence (e.g. 4 <-> four, 19th <-> nineteenth)
+                def _parse_num_val(w: str) -> Optional[float]:
+                    w_c = re.sub(r'(?:th|st|nd|rd)$', '', w.lower())
+                    try:
+                        return float(w_c)
+                    except ValueError:
+                        return num_word_map.get(w.lower())
+
+                v1 = _parse_num_val(w1) if w1 else None
+                v2 = _parse_num_val(w2) if w2 else None
+                if v1 is not None and v2 is not None and v1 == v2:
+                    return True, "Permitted numerical style formatting in short sentence", None
+
+                is_symbol_unit = (
+                    ("%" in original or "%" in revised)
+                    and (w1 in ("percent", "percentage", "") and w2 in ("percent", "percentage", ""))
+                )
+                if is_symbol_unit:
+                    return True, "Permitted symbol/word formatting in short sentence", None
+
+                snippet = _get_snippet(original)
+                query = _build_targeted_query(snippet)
+                return False, f"Meaning alteration: Content word '{w1}' substituted with '{w2}' in short sentence", query
+
+        # ── 5. STRUCTURAL SENTENCE COUNT CHECK ──
+        if len(orig_sentences) != len(rev_sentences):
+            snippet = _get_snippet(orig_sentences[0] if orig_sentences else original)
+            query = _build_targeted_query(snippet)
+            return False, "Sentence count altered (merging or splitting sentences violates copy-editing scope)", query
+
+        # ── 6. REORDERING CHECK ──
+        if len(orig_sentences) > 1 and len(rev_sentences) > 1:
+            best_orig_indices = []
+            for r_s in rev_sentences:
+                r_w = re.findall(r'\b\w+\b', r_s.lower())
+                best_sim = -1.0
+                best_idx = 0
+                for idx, o_s in enumerate(orig_sentences):
+                    o_w = re.findall(r'\b\w+\b', o_s.lower())
+                    sim = difflib.SequenceMatcher(None, o_w, r_w).ratio() if o_w and r_w else 0.0
+                    if sim > best_sim:
+                        best_sim = sim
+                        best_idx = idx
+                best_orig_indices.append(best_idx)
+            if best_orig_indices != sorted(best_orig_indices):
+                return False, "Sentence order was rearranged; violates strict copy-editing policy", None
+
+        # ── 7. WORD-LEVEL & CHAR-LEVEL SIMILARITY CHECK ──
+        matcher = difflib.SequenceMatcher(None, orig_words, rev_words)
+        word_ratio = matcher.ratio()
+        char_ratio = difflib.SequenceMatcher(None, original.lower(), revised.lower()).ratio()
+
+        # Closed-class function words & spelling helper for legitimate minimal corrections
+        function_words = {
+            "a", "an", "the", "in", "on", "at", "of", "to", "for", "with", "by", "from",
+            "as", "into", "through", "during", "is", "are", "was", "were", "be", "been",
+            "being", "have", "has", "had", "do", "does", "did", "that", "which", "who",
+            "whom", "this", "these", "those", "it", "its", "they", "them", "their", "and", "or", "but",
+            "while", "whereas", "both", "either", "neither", "also", "then", "thus", "therefore",
+            "however", "moreover", "furthermore", "so", "such", "not", "no", "if", "than",
+            "there", "here", "when", "where", "why", "how", "all", "any", "some", "can", "could",
+            "may", "might", "must", "shall", "should", "will", "would", "up", "down", "out", "over"
+        }
+
+        def _is_spelling_or_inflection(w1: str, w2: str) -> bool:
+            w1_l, w2_l = w1.lower(), w2.lower()
+            if w1_l == w2_l:
+                return True
+            if frozenset({w1_l, w2_l}) in CONFUSABLE_WORD_PAIRS:
+                return False
+            for p1, p2 in PREFIX_OPPOSITIONS:
+                if (w1_l.startswith(p1) and w2_l.startswith(p2)) or (w1_l.startswith(p2) and w2_l.startswith(p1)):
+                    return False
+            if (w1_l in SEMANTIC_FUNCTION_WORDS or w2_l in SEMANTIC_FUNCTION_WORDS) and (w1_l != w2_l):
+                return False
+            w1_norm = w1_l.replace("ize", "ise").replace("yze", "yse").replace("our", "or").replace("re", "er").replace("ll", "l").replace("ce", "se")
+            w2_norm = w2_l.replace("ize", "ise").replace("yze", "yse").replace("our", "or").replace("re", "er").replace("ll", "l").replace("ce", "se")
+            if w1_norm == w2_norm:
+                return True
+            for grp in IRREGULAR_FORMS:
+                if w1_l in grp and w2_l in grp:
+                    return True
+            if _extract_morphological_stems(w1_l).intersection(_extract_morphological_stems(w2_l)):
+                return True
+            sp = _get_spell_checker()
+            if sp:
+                w1_known = w1_l in sp.word_frequency
+                w2_known = w2_l in sp.word_frequency
+                if w1_known and w2_known:
+                    return False
+                if not w2_known:
+                    return False
+                if not w1_known and w2_known:
+                    if len(w1_l) >= 4 and len(w2_l) >= 4:
+                        dist = _damerau_levenshtein(w1_l, w2_l)
+                        if dist == 1:
+                            return True
+                        if dist == 2 and len(w1_l) >= 7 and difflib.SequenceMatcher(None, w1_l, w2_l).ratio() >= 0.80:
+                            return True
+            return False
+
+        # If word ratio < 0.72, check if changes are legitimate minimal copy-editing operations:
+        # (typos, regional spelling, punctuation, function words, articles)
+        if word_ratio < 0.72:
+            length_ratio = len(rev_words) / max(1, len(orig_words))
+            if 0.75 <= length_ratio <= 1.25 and char_ratio >= 0.78:
+                unmatched_orig = []
+                unmatched_rev = []
+                for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                    if tag in ("replace", "delete"):
+                        unmatched_orig.extend(orig_words[i1:i2])
+                    if tag in ("replace", "insert"):
+                        unmatched_rev.extend(rev_words[j1:j2])
+                all_explained = True
+                for w in unmatched_orig:
+                    if w in function_words and w not in SEMANTIC_FUNCTION_WORDS:
+                        continue
+                    if any(_is_spelling_or_inflection(w, r) for r in unmatched_rev):
+                        continue
+                    all_explained = False
+                    break
+                if all_explained:
+                    for r in unmatched_rev:
+                        if r in function_words and r not in SEMANTIC_FUNCTION_WORDS:
+                            continue
+                        if any(_is_spelling_or_inflection(w, r) for w in unmatched_orig):
+                            continue
+                        all_explained = False
+                        break
+                if all_explained:
+                    return True, "Permitted minimal copy-editing correction (spelling/grammar/function-word harmonization)", None
+
+            snippet = _get_snippet(original)
+            query = _build_targeted_query(snippet)
+            return False, f"Extensive rewording/paraphrasing detected (similarity {word_ratio:.2f} < 0.72; violates copy-editing scope)", query
+
+        # ── 8. SENTENCE-LEVEL SIMILARITY CHECK ──
+        if len(orig_sentences) == len(rev_sentences):
+            for o_s, r_s in zip(orig_sentences, rev_sentences):
+                o_w = re.findall(r'\b\w+\b', o_s.lower())
+                r_w = re.findall(r'\b\w+\b', r_s.lower())
+                if len(o_w) >= 6 and len(r_w) >= 6:
+                    s_ratio = difflib.SequenceMatcher(None, o_w, r_w).ratio()
+                    if s_ratio < 0.65:
+                        s_char_ratio = difflib.SequenceMatcher(None, o_s.lower(), r_s.lower()).ratio()
+                        if s_char_ratio < 0.78:
+                            snippet = _get_snippet(o_s)
+                            query = _build_targeted_query(snippet)
+                            return False, f"Sentence-level rewording detected in '{snippet}' (similarity {s_ratio:.2f} < 0.65)", query
+
+        # ── 8b. SUBSTANTIVE OPEN-CLASS CONTENT WORD INVARIANCE CHECK ──
+        # Conservative safeguard against silent substitutions of named entities, medical terms,
+        # drugs, cohorts, outcomes, and diagnoses (e.g. Cohort Alpha -> Beta, morphine -> codeine, melanoma -> lymphoma).
+        # Any lexical replacement must be explained by legitimate copy-editing operations:
+        # (function words, numerical equivalents, compounding, spelling/regional variants, or morphological stems).
+        def _is_legitimate_word_pair(w1: str, w2: str) -> bool:
+            w1_l, w2_l = w1.lower(), w2.lower()
+            if w1_l == w2_l:
+                return True
+            if frozenset({w1_l, w2_l}) in CONFUSABLE_WORD_PAIRS:
+                return False
+            for p1, p2 in PREFIX_OPPOSITIONS:
+                if (w1_l.startswith(p1) and w2_l.startswith(p2)) or (w1_l.startswith(p2) and w2_l.startswith(p1)):
+                    return False
+            if (w1_l in SEMANTIC_FUNCTION_WORDS or w2_l in SEMANTIC_FUNCTION_WORDS) and (w1_l != w2_l):
+                return False
+            if w1_l in function_words and w2_l in function_words:
+                return True
+            if w1_l in num_word_map or w2_l in num_word_map:
+                return True
+            abbreviations = {
+                "fig": "figure", "figs": "figures",
+                "eq": "equation", "eqs": "equations",
+                "ref": "reference", "refs": "references",
+                "vol": "volume", "vols": "volumes",
+                "no": "number", "nos": "numbers",
+                "sec": "section", "secs": "sections",
+                "app": "appendix", "apps": "appendices",
+                "para": "paragraph", "paras": "paragraphs",
+                "dept": "department", "univ": "university",
+                "vs": "versus", "etc": "et cetera"
+            }
+            if abbreviations.get(w1_l) == w2_l or abbreviations.get(w2_l) == w1_l:
+                return True
+            for grp in IRREGULAR_FORMS:
+                if w1_l in grp and w2_l in grp:
+                    return True
+            # Regional spelling normalization
+            norm1 = w1_l.replace("ize", "ise").replace("yze", "yse").replace("our", "or").replace("re", "er").replace("ll", "l").replace("ce", "se")
+            norm2 = w2_l.replace("ize", "ise").replace("yze", "yse").replace("our", "or").replace("re", "er").replace("ll", "l").replace("ce", "se")
+            if norm1 == norm2:
+                return True
+            # Morphological stem sharing (inflection/derivation of the EXACT SAME lemma)
+            if _extract_morphological_stems(w1_l).intersection(_extract_morphological_stems(w2_l)):
+                return True
+            # Spelling similarity for typos ONLY if w1 is an actual non-word and w2 is a valid dictionary word!
+            sp = _get_spell_checker()
+            if sp:
+                w1_known = w1_l in sp.word_frequency
+                w2_known = w2_l in sp.word_frequency
+                if w1_known and w2_known:
+                    # Both are distinct valid dictionary words with different roots - NOT a typo!
+                    return False
+                if not w2_known:
+                    # w2 is not even an English dictionary word (e.g. specialized medical drug/term like prednisolone, vincristine)
+                    # Cannot confidently classify as a typo fix!
+                    return False
+                if not w1_known and w2_known:
+                    if len(w1_l) >= 4 and len(w2_l) >= 4:
+                        dist = _damerau_levenshtein(w1_l, w2_l)
+                        if dist == 1:
+                            return True
+                        if dist == 2 and len(w1_l) >= 7 and difflib.SequenceMatcher(None, w1_l, w2_l).ratio() >= 0.80:
+                            return True
+            return False
+
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "replace":
+                o_chunk = orig_words[i1:i2]
+                r_chunk = rev_words[j1:j2]
+                # Allow compounding / hyphenation changes: e.g. co-operate <-> cooperate
+                if "".join(o_chunk).replace("-", "") == "".join(r_chunk).replace("-", ""):
+                    continue
+                # If all words in both chunks are function words (e.g. in order to -> to), permitted
+                if all(w in function_words for w in o_chunk) and all(w in function_words for w in r_chunk):
+                    if any(w in SEMANTIC_FUNCTION_WORDS for w in o_chunk) or any(w in SEMANTIC_FUNCTION_WORDS for w in r_chunk):
+                        # Contains semantic function words (quantifiers, inclusion/exclusion, certainty, etc.)
+                        pass
+                    else:
+                        continue
+                # Verify that each content word in o_chunk has a legitimate copy-editing counterpart in r_chunk
+                for w_o in o_chunk:
+                    if w_o in function_words and w_o not in SEMANTIC_FUNCTION_WORDS:
+                        continue
+                    if not any(_is_legitimate_word_pair(w_o, w_r) for w_r in r_chunk):
+                        snippet = _get_snippet(original)
+                        query = _build_targeted_query(snippet)
+                        return False, f"Meaning alteration: Substantive content word '{w_o}' substituted with '{r_chunk}'", query
+                # Verify that no unexplained new content word was introduced in r_chunk
+                for w_r in r_chunk:
+                    if w_r in function_words and w_r not in SEMANTIC_FUNCTION_WORDS:
+                        continue
+                    if not any(_is_legitimate_word_pair(w_o, w_r) for w_o in o_chunk):
+                        snippet = _get_snippet(original)
+                        query = _build_targeted_query(snippet)
+                        return False, f"Meaning alteration: Unverified content word '{w_r}' introduced from '{o_chunk}'", query
+
+        return True, "Permitted minimal copy-editing correction", None
+
     def apply_batch(
         self,
         paragraphs: List[Paragraph],
         dry_run: bool = False,
     ) -> List[Tuple[Paragraph, List[RuleResult]]]:
-        if getattr(self, 'client', None) is None or not paragraphs:
+        if self.client is None or genai_types is None or not paragraphs:
             return [(p, []) for p in paragraphs]
 
         # Filter out paragraphs that are entirely protected or too short to need AI review
@@ -833,13 +1786,25 @@ STYLE PROFILE & CONVENTIONS:
 - Target Language Variant: {self.target_language}
 - Publisher/Profile Details: {json.dumps(self.profile)}
 
-CRITICAL EDITING POLICY:
-1. COPY-EDITING ONLY — NO REWRITING: You must preserve the author's original voice, style, sentence order, and intent. Never paraphrase, restructure sentences/paragraphs, or rewrite for "readability" or "better flow".
-2. NO DISAGREEMENT/FACT-CHECKING: Do NOT alter scientific claims simply because they appear unusual, disagree with general knowledge, or seem incorrect. Do NOT attempt to verify scientific facts.
-3. UNUSUAL BUT VALID TEXT: If a sentence is unusual but grammatically and semantically understandable, DO NOT flag or edit it.
-4. CONFIDENCE HANDLING:
-   - High Confidence (Straightforward Grammar/Spelling Errors): Make minimal corrections (e.g., "results shows" -> "results show"). Return these as copy-editing corrections with revised text.
-   - Low/Medium Confidence (Ambiguous, unclear pronoun/references, incomplete, or internally contradictory text): Do NOT guess the meaning or rewrite the text. Instead, generate an Author Query.
+CRITICAL EDITING POLICY & STRICT JSD/SAGE RESTRICTIONS:
+1. STRICT COPY-EDITING ONLY — ABSOLUTELY NO REWRITING OR PARAPHRASING:
+   - Rewriting or rephrasing does NOT fall within the purview of copy editing.
+   - DO NOT rewrite correct sentences merely to make them sound more polished.
+   - DO NOT smooth transitions or rearrange sentences or paragraphs to improve readability.
+   - DO NOT restructure content or revise language in ways that alter the author's intent or voice.
+   - DO NOT introduce stylistic preferences unsupported by approved rules.
+   - Preserve original sentence count, sentence order, and paragraph structure at all times.
+2. MINIMAL MEANING-PRESERVING CORRECTIONS:
+   - Only correct definite errors: typos, regional spelling consistency ({self.target_language}), subject-verb agreement, verb tense consistency, missing/incorrect articles or prepositions, and punctuation.
+   - If a sentence is grammatically valid and understandable, even if stylistically unusual or complex, LEAVE IT UNTOUCHED.
+3. AUTHOR QUERY FOR UNRESOLVABLE/AMBIGUOUS ISSUES:
+   - When an issue cannot be resolved without guessing the author's intended meaning, DO NOT guess or rewrite. You MUST raise an AUTHOR QUERY.
+   - All author query explanations MUST be formatted according to SAGE conventions and begin with "Author: ".
+   - Standard query formats:
+     * Unclear meaning: "Author: The sense of the sentence '{{sentence_snippet}}' seems to be unclear. Please, therefore, consider rephrasing it for better clarity."
+     * Incomplete sentence: "Author: The sentence '{{sentence_snippet}}' appears to be incomplete. Please check and provide the missing text or clarify your intended meaning."
+     * Ambiguous reference: "Author: In the sentence '{{sentence_snippet}}', please clarify what '{{referent}}' refers to."
+     * Discrepancy: "Author: There appears to be a discrepancy in '{{sentence_snippet}}'. Please check and clarify."
 
 TYPES OF SEMANTIC/CLARITY ISSUES (Return as AUTHOR_QUERY):
 - "INCOMPLETE_SENTENCE": Fragmented clauses missing a main clause (e.g., "Because the finite-volume method provides a conservative solution.").
@@ -849,7 +1814,7 @@ TYPES OF SEMANTIC/CLARITY ISSUES (Return as AUTHOR_QUERY):
 
 Output Format:
 Your response MUST be a valid JSON array of objects.
-For each paragraph, if copy-editing corrections are made:
+For each paragraph, if permitted minimal copy-editing corrections are made:
 - "id": paragraph ID
 - "revised_text": revised paragraph text (containing ONLY permitted minimal corrections, preserving original sentence structure/voice)
 - "explanation": brief explanation of corrections
@@ -858,7 +1823,7 @@ For each paragraph, if copy-editing corrections are made:
 If an Author Query is needed (incomplete sentence, unclear meaning, discrepancy, or unclear reference):
 - "id": paragraph ID
 - "revised_text": null
-- "explanation": The exact query message addressed politely to the author.
+- "explanation": The exact query message addressed politely to the author (starting with "Author: ").
 - "author_query_type": One of "INCOMPLETE_SENTENCE", "UNCLEAR_REFERENCE", "DISCREPANCY", "UNCLEAR_MEANING", "MISSING_INFORMATION"
 
 If no changes are needed, omit that paragraph from the output.
@@ -878,7 +1843,7 @@ Input JSON:
                         )
                     )
                     
-                    response_text = response.text.strip()
+                    response_text = (response.text or "").strip()
                     
                     if response_text:
                         corrections = json.loads(response_text)
@@ -901,11 +1866,14 @@ Input JSON:
                                     aq_type = aq_type_upper
                             
                             if is_aq:
-                                # Generate Author Query
+                                # Generate Author Query following SAGE standards
+                                q_text = (explanation or "Please clarify this passage.").strip()
+                                if not q_text.startswith("Author:"):
+                                    q_text = f"Author: {q_text}"
                                 results_map[pid].append(RuleResult(
                                     rule_id="AUTHOR_QUERY",
                                     status="Fail",
-                                    message=f"[{aq_type}] {explanation}",
+                                    message=f"[{aq_type}] {q_text}",
                                     original=orig_para.text,
                                     corrected="",
                                     fix_id=str(uuid.uuid4()),
@@ -916,6 +1884,28 @@ Input JSON:
                                     char_end=len(orig_para.text)
                                 ))
                             elif revised and orig_para.text != revised:
+                                # Validate against strict copy-editing scope: forbid paraphrasing/rewriting
+                                is_valid, reject_reason, query_fallback = self.validate_copy_editing_scope(
+                                    orig_para.text, revised, explanation=explanation
+                                )
+                                if not is_valid:
+                                    logger.info("Rejected LLM revision for para %s: %s", pid, reject_reason)
+                                    if query_fallback:
+                                        results_map[pid].append(RuleResult(
+                                            rule_id="AUTHOR_QUERY",
+                                            status="Fail",
+                                            message=f"[UNCLEAR_MEANING] {query_fallback}",
+                                            original=orig_para.text,
+                                            corrected="",
+                                            fix_id=str(uuid.uuid4()),
+                                            category="Author Query",
+                                            severity="Warning",
+                                            accepted=False,
+                                            char_start=0,
+                                            char_end=len(orig_para.text)
+                                        ))
+                                    continue
+
                                 results_map[pid].append(RuleResult(
                                     rule_id="LANG_GEMINI_AI",
                                     status="Auto-fixed",
@@ -935,7 +1925,7 @@ Input JSON:
                             from journal_engine.tracking.tracker import AnalysisTracker
                             batch_items = [{"id": p.id, "text": p.text} for p in batch]
                             results_by_id = {
-                                p.id: [r.model_dump() if hasattr(r, "model_dump") else r.dict() for r in results_map[p.id]]
+                                p.id: [r.model_dump() for r in results_map[p.id]]
                                 for p in batch
                             }
                             AnalysisTracker.record_completed_batch(
@@ -991,3 +1981,77 @@ Input JSON:
 
         # Return results aligned with the original input list
         return [(p, results_map.get(p.id, [])) for p in paragraphs]
+
+
+def verify_gemini_citation_match(
+    gemini_res: Optional[Dict[str, Any]],
+    references: List[Dict[str, Any]],
+    citation: Dict[str, Any]
+) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
+    """
+    Validates Gemini's citation match suggestion against actual extracted reference text.
+    Enforces that evidence must genuinely exist in the extracted reference entry.
+
+    Returns:
+        (outcome, matched_reference_dict, evidence_or_reason)
+        outcomes: 'MATCHED' | 'NEEDS_REVIEW' | 'UNMATCHED'
+    """
+    if not gemini_res or not isinstance(gemini_res, dict):
+        return "UNMATCHED", None, None
+
+    decision = str(gemini_res.get("decision", "")).upper()
+    reason = str(gemini_res.get("reason", ""))
+
+    if decision in ("AMBIGUOUS", "NEEDS_REVIEW"):
+        return "NEEDS_REVIEW", None, reason or "Ambiguous candidate reference matches"
+
+    if decision != "MATCHED":
+        return "UNMATCHED", None, None
+
+    matched_idx = gemini_res.get("matched_index")
+    if matched_idx is None or not isinstance(matched_idx, int):
+        return "UNMATCHED", None, None
+
+    if matched_idx < 0 or matched_idx >= len(references):
+        logger.warning("Gemini returned out-of-bounds reference index %s (len=%d)", matched_idx, len(references))
+        return "UNMATCHED", None, None
+
+    ref = references[matched_idx]
+    ref_raw = ref.get("raw", "") if isinstance(ref, dict) else str(ref)
+    ref_raw_clean = " ".join(ref_raw.lower().split())
+
+    confidence = float(gemini_res.get("confidence", 0.0) or 0.0)
+    if confidence < 0.80:
+        return "NEEDS_REVIEW", ref, f"Candidate match with moderate confidence ({confidence:.2f}): {reason}"
+
+    evidence = str(gemini_res.get("evidence") or "").strip()
+    if not evidence:
+        return "UNMATCHED", None, None
+
+    evidence_clean = " ".join(evidence.lower().split())
+    # Verify that evidence snippet exists in reference text
+    if evidence_clean not in ref_raw_clean:
+        ev_words = [w for w in re.findall(r'\b[a-zA-Z]{3,}\b', evidence_clean) if w not in {"the", "and", "for", "with"}]
+        if not ev_words or not all(w in ref_raw_clean for w in ev_words[:3]):
+            logger.warning("Gemini citation match rejected: evidence '%s' not found in reference entry '%s'", evidence, ref_raw[:60])
+            return "UNMATCHED", None, None
+
+    # Guard against conflicting organizations
+    cit_auth = citation.get("author", "").strip().lower()
+    if cit_auth in ("unesco", "who", "cdc", "unicef", "fda", "nih", "oecd"):
+        known_org_names = {
+            "unesco": ["unesco", "united nations educational"],
+            "who": ["who", "world health organization"],
+            "cdc": ["cdc", "centers for disease control"],
+            "unicef": ["unicef", "united nations children"],
+            "fda": ["fda", "food and drug administration"],
+            "nih": ["nih", "national institutes of health"],
+            "oecd": ["oecd", "organisation for economic"],
+        }
+        valid_indicators = known_org_names.get(cit_auth, [cit_auth])
+        if not any(ind in ref_raw_clean for ind in valid_indicators):
+            logger.warning("Gemini citation match rejected: organization '%s' not substantiated by reference", cit_auth)
+            return "UNMATCHED", None, None
+
+    return "MATCHED", ref, evidence
+

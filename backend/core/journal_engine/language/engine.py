@@ -2,7 +2,7 @@ import os
 import json
 import uuid
 import logging
-from typing import List, Tuple
+from typing import List, Tuple, Optional, Dict, Any
 
 logger = logging.getLogger(__name__)
 from journal_engine.dom import DocumentDOM, Paragraph
@@ -16,9 +16,9 @@ class LanguageEngine:
         self,
         target_language: str,
         config_dir: str,
-        gemini_api_key: str = None,
-        profile: dict = None,
-        document_id: str = None,
+        gemini_api_key: Optional[str] = None,
+        profile: Optional[Dict[str, Any]] = None,
+        document_id: Optional[str] = None,
         condition_version: str = "2.0-flash-clarity-v1",
     ):
         self.profile = profile or {}
@@ -76,7 +76,7 @@ class LanguageEngine:
                 return json.load(f)
         return {}
 
-    def _safe_text_for_para(self, para: Paragraph) -> str:
+    def _safe_text_for_para(self, para: Paragraph) -> Optional[str]:
         """
         Build a processable text string from a paragraph by masking protected
         runs with placeholder tokens so handlers don't touch them.

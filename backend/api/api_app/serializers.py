@@ -7,7 +7,8 @@ class AnalyzeDocxRequestSerializer(serializers.Serializer):
     """Accepts a .docx file upload + options for the full pipeline."""
     file            = serializers.FileField()
     target_language = serializers.CharField(default="uk", max_length=32)
-    config          = serializers.CharField(default="sage_india.json", max_length=64)
+    config          = serializers.CharField(required=False, default="sage_india.json", max_length=64)
+    profile         = serializers.CharField(required=False, allow_blank=True, default="", max_length=64)
     gemini_api_key  = serializers.CharField(required=False, allow_blank=True, max_length=512)
 
 
@@ -28,6 +29,12 @@ class AnalyzeTextRequestSerializer(serializers.Serializer):
     page_end        = serializers.IntegerField(required=False, default=None, allow_null=True)
     total_pages_expected = serializers.IntegerField(required=False, default=None, allow_null=True)
     empty_pages     = serializers.ListField(child=serializers.IntegerField(), required=False, default=list)
+    global_indices  = serializers.ListField(child=serializers.IntegerField(), required=False, default=None, allow_null=True)
+    analysis_scope  = serializers.CharField(required=False, allow_blank=True, default="", max_length=32)
+    doc_fingerprint = serializers.CharField(required=False, allow_blank=True, default="", max_length=128)
+    is_batch        = serializers.BooleanField(required=False, default=False)
+    batch_index     = serializers.IntegerField(required=False, default=None, allow_null=True)
+    total_batches   = serializers.IntegerField(required=False, default=None, allow_null=True)
 
     def validate_text(self, value):
         if len(value) > 100_000:

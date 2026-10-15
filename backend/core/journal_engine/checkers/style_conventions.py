@@ -69,6 +69,18 @@ def is_number_exception_context(text: str, start: int, end: int) -> Tuple[bool, 
     # 8. Statistics and equations: p = 0.05, N = 3, F(1, 2)
     if re.search(r'[=<>+\-*/~]\s*$', prefix_window) or re.match(r'^\s*[=<>+\-*/~]', suffix_window):
         return True, "equation_statistic"
+
+    # 9. Reference citations, volumes, issues, page ranges: e.g. 15(9), 29(5), 57-69, p. 8, pp. 5–9, Vol. 3, No. 2
+    if re.search(r'\d+\s*\(\s*$', prefix_window) and suffix_window.startswith(")"):
+        return True, "reference_volume_issue"
+    if re.search(r'\(\s*$', prefix_window) and re.match(r'^\s*\)', suffix_window):
+        return True, "parenthetical_digit"
+    if re.search(r'\b(?:vol\.|volume|no\.|issue|pp\.|p\.|pages?)\s*$', prefix_window, re.IGNORECASE):
+        return True, "reference_volume_page"
+    if (prefix_window.endswith("-") or prefix_window.endswith("–") or prefix_window.endswith("—")) and re.search(r'\d+\s*[-–—]\s*$', prefix_window):
+        return True, "page_range"
+    if suffix_window.startswith("-") or suffix_window.startswith("–") or suffix_window.startswith("—"):
+        return True, "page_range"
         
     return False, ""
 
@@ -99,20 +111,38 @@ class StyleConventionsChecker(Checker):
             # Normalize whitespace for robust matching
             _ref_texts.add(re.sub(r'\s+', ' ', ref).strip())
 
-        def _is_reference_para(p) -> bool:
-            if p.is_reference:
+        ref_heading_idx = -1
+        for i, p in enumerate(dom.raw_paragraphs):
+            p_strip = p.text.strip().lower()
+            if p_strip in ["references", "bibliography", "references and notes", "<ref>references"]:
+                ref_heading_idx = i
+                break
+            if getattr(p, "is_heading", False) and "reference" in p_strip:
+                ref_heading_idx = i
+                break
+
+        def _is_reference_para(p, idx: int) -> bool:
+            if getattr(p, "is_reference", False):
+                return True
+            if ref_heading_idx != -1 and idx > ref_heading_idx:
                 return True
             normalized = re.sub(r'\s+', ' ', p.text).strip()
-            return normalized in _ref_texts
+            if normalized in _ref_texts:
+                return True
+            for ref_t in _ref_texts:
+                if ref_t and (normalized.startswith(ref_t[:40]) or ref_t.startswith(normalized[:40])):
+                    return True
+            return False
 
-        for p in dom.raw_paragraphs:
+        for idx, p in enumerate(dom.raw_paragraphs):
             # Skip tables and references for narrative style rules
-            if p.source.startswith("table:") or _is_reference_para(p):
+            if p.source.startswith("table:") or _is_reference_para(p, idx):
                 continue
             text = p.text
             if not text.strip():
                 continue
 
+            p_idx = p.docx_para_index if p.docx_para_index is not None else -1
 
             # ── 1. NUMBER RULES (1-9 spelled out, 10+ figures) ──
             if check_numbers:
@@ -131,7 +161,7 @@ class StyleConventionsChecker(Checker):
                             message=f"Number '{digit}' should be spelled out as '{word_rep}' (1–9 in words; 10+ in figures).",
                             original=digit,
                             corrected=word_rep,
-                            para_index=p.docx_para_index,
+                            para_index=p_idx,
                             status="Fail",
                             rule_explanation=RuleExplanation(
                                 rule_id="NUMBER_SPELLING_1_9",
@@ -149,7 +179,7 @@ class StyleConventionsChecker(Checker):
                         severity="Warning",
                         message=f"Century reference '{m.group(0)}' should be spelled out in words (e.g. 'nineteenth century').",
                         original=m.group(0),
-                        para_index=p.docx_para_index,
+                        para_index=p_idx,
                         status="Fail",
                         rule_explanation=RuleExplanation(
                             rule_id="CENTURY_SPELLING",
@@ -172,7 +202,7 @@ class StyleConventionsChecker(Checker):
                             severity="Warning",
                             message=f"Quotation of {word_count} words exceeds the {block_threshold}-word threshold and must be set as a separate block quote (<BQ>...</BQ>).",
                             original=m.group(0),
-                            para_index=p.docx_para_index,
+                            para_index=p_idx,
                             status="Fail",
                             rule_explanation=RuleExplanation(
                                 rule_id="BLOCK_QUOTE_THRESHOLD",
@@ -188,7 +218,7 @@ class StyleConventionsChecker(Checker):
                             message="Journal requires single quotation marks throughout; double quotes should only be used within single quotes.",
                             original=m.group(0),
                             corrected=f"'{quoted_inner}'",
-                            para_index=p.docx_para_index,
+                            para_index=p_idx,
                             status="Fail",
                             rule_explanation=RuleExplanation(
                                 rule_id="SINGLE_QUOTES",
@@ -208,7 +238,7 @@ class StyleConventionsChecker(Checker):
                             severity="Warning",
                             message=f"Quotation of {word_count} words exceeds {block_threshold} words and must be set as a separate block quote (<BQ>...</BQ>).",
                             original=m.group(0),
-                            para_index=p.docx_para_index,
+                            para_index=p_idx,
                             status="Fail",
                             rule_explanation=RuleExplanation(
                                 rule_id="BLOCK_QUOTE_THRESHOLD",
@@ -217,4 +247,30 @@ class StyleConventionsChecker(Checker):
                             )
                         ))
 
+            # ── 4. SENSITIVE TERMINOLOGY (World Bank / SAGE Guidelines) ──
+            # Flag "developing countries", "developmental economies", "developed countries"
+            if profile.get("publisher") in ("JSD Journal", "Sage India") or profile.get("sensitive_terminology_check", False):
+                for m in re.finditer(r'\b(developing countries|developmental economies|developed countries)\b', text, re.IGNORECASE):
+                    issues.append(Issue(
+                        rule_id="AQ_SENSITIVE_TERMINOLOGY",
+                        category="Author Query",
+                        severity="Warning",
+                        message=(
+                            "Author: Terms such as 'developing countries', 'developmental economies' and 'developed countries' "
+                            "are widely regarded as problematic/debatable in mainstream writing, never mind academia. "
+                            "As per the recent guidelines of the World Bank, they should be described as "
+                            "'lower-middle income countries', 'upper-middle income countries' and 'high-income countries', "
+                            "respectively. Please confirm whether the change should be reflected in your project."
+                        ),
+                        original=m.group(0),
+                        para_index=p_idx,
+                        status="Fail",
+                        rule_explanation=RuleExplanation(
+                            rule_id="AQ_SENSITIVE_TERMINOLOGY",
+                            description="Queries sensitive/problematic developmental economic classifications.",
+                            reason="World Bank and SAGE style guidelines advise using income-based country classifications."
+                        )
+                    ))
+
         return issues
+

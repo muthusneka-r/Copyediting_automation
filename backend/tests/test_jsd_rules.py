@@ -159,10 +159,10 @@ def test_jsd_author_caps_and_tagging():
     issues = checker.check(dom, profile)
     
     # Missing tags should be flagged
-    assert any(i.rule_id == "TAG_ARTICLE_TYPE" for i in issues)
-    assert any(i.rule_id == "TAG_ARTICLE_TITLE" for i in issues)
-    assert any(i.rule_id == "TAG_AUTHORS" for i in issues)
-    assert any(i.rule_id == "TAG_LEVEL_A" for i in issues)
+    assert any((i.rule_id == "TAG_ARTICLE_TYPE" or i.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001") and "<AType>" in i.message for i in issues)
+    assert any((i.rule_id == "TAG_ARTICLE_TITLE" or i.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001") and "<AT>" in i.message for i in issues)
+    assert any((i.rule_id == "TAG_AUTHORS" or i.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001") and "<Auth>" in i.message for i in issues)
+    assert any((i.rule_id == "TAG_LEVEL_A" or i.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001") and "<Level A>" in i.message for i in issues)
     
     # JSD_AUTHOR_CAPS should be flagged since authors are in Title Case
     assert any(i.rule_id == "JSD_AUTHOR_CAPS" for i in issues)
@@ -211,28 +211,299 @@ def test_tag_article_type_detection():
     dom1 = DocumentDOM()
     dom1.raw_paragraphs.append(Paragraph(id="p1", text="Research Article", source="body", docx_para_index=0, style_name="Normal", runs=[Run(text="Research Article")]))
     issues1 = checker.check(dom1, profile)
-    article_issue = next((i for i in issues1 if i.rule_id == "TAG_ARTICLE_TYPE"), None)
+    article_issue = next((i for i in issues1 if (i.rule_id == "TAG_ARTICLE_TYPE" or i.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001") and "<AType>" in i.message), None)
     assert article_issue is not None
     assert article_issue.corrected == "<AType>Research Article"
     
-    # 2. Figure caption -> should NOT trigger TAG_ARTICLE_TYPE
+    # 2. Figure caption -> should NOT trigger TAG_ARTICLE_TYPE / AType
     dom2 = DocumentDOM()
     dom2.raw_paragraphs.append(Paragraph(id="p1", text="Figure 1: Compositions of a Whole-Institution Approach (IAU, 2024a).", source="body", docx_para_index=0, style_name="Normal", runs=[Run(text="Figure 1: Compositions")]))
     issues2 = checker.check(dom2, profile)
-    assert not any(i.rule_id == "TAG_ARTICLE_TYPE" for i in issues2)
+    assert not any((i.rule_id == "TAG_ARTICLE_TYPE" or i.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001") and "<AType>" in i.message for i in issues2)
     
-    # 3. Table caption -> should NOT trigger TAG_ARTICLE_TYPE
+    # 3. Table caption -> should NOT trigger TAG_ARTICLE_TYPE / AType
     dom3 = DocumentDOM()
     dom3.raw_paragraphs.append(Paragraph(id="p1", text="Table 1: Some table data", source="body", docx_para_index=0, style_name="Normal", runs=[Run(text="Table 1:")]))
     issues3 = checker.check(dom3, profile)
-    assert not any(i.rule_id == "TAG_ARTICLE_TYPE" for i in issues3)
+    assert not any((i.rule_id == "TAG_ARTICLE_TYPE" or i.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001") and "<AType>" in i.message for i in issues3)
     
     # 4. Unknown text (short, but not an article type) -> should trigger manual review Warning without auto-fix
     dom4 = DocumentDOM()
     dom4.raw_paragraphs.append(Paragraph(id="p1", text="A Random Title", source="body", docx_para_index=0, style_name="Normal", runs=[Run(text="A Random Title")]))
     issues4 = checker.check(dom4, profile)
-    manual_issue = next((i for i in issues4 if i.rule_id == "TAG_ARTICLE_TYPE"), None)
+    manual_issue = next((i for i in issues4 if (i.rule_id == "TAG_ARTICLE_TYPE" or i.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001") and "<AType>" in i.message), None)
     assert manual_issue is not None
     assert manual_issue.corrected is None
     assert "Cannot auto-infer" in manual_issue.message
+
+
+@pytest.fixture
+def jsd_profile():
+    import json
+    import os
+    from journal_engine.core.rules_db import get_configs_dir
+    config_path = os.path.join(get_configs_dir(), "profiles", "jsd.json")
+    with open(config_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def test_title_acronym_expanded_in_title(jsd_profile):
+    """
+    Regression test: Title containing 'WIA' expanded as 'Whole-Institution Approach (WIA)'
+    must NOT be flagged as an unexplained acronym.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "Identifying the “Building Blocks” of a Transformative Whole-Institution Approach (WIA): A Comprehensive Literature Review"
+    dom.front_matter.title = title_text
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 0, f"Expected no title acronym issues for expanded WIA, got: {acronym_issues}"
+
+
+def test_title_acronym_unexpanded_and_undefined(jsd_profile):
+    """
+    Regression test: Title containing unexplained 'WIA' without expansion in title
+    and without definition in abstract MUST be flagged with TITLE_UNEXPANDED_ACRONYM.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "Identifying the “Building Blocks” of a Transformative WIA: A Comprehensive Literature Review"
+    dom.front_matter.title = title_text
+    dom.front_matter.abstract = "This article reviews the literature on sustainability learnings."
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    dom.raw_paragraphs.append(Paragraph(
+        id="p2", text=dom.front_matter.abstract, runs=[Run(text=dom.front_matter.abstract)],
+        source="body", docx_para_index=1, style_name="Normal"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 1
+    assert acronym_issues[0].original == "WIA"
+    assert "WIA" in acronym_issues[0].message
+    assert acronym_issues[0].category == "Author Query"
+
+
+def test_title_acronym_defined_in_abstract(jsd_profile):
+    """
+    Regression test: Per SAGE Style Guide p. 7, acronym retained without expansion in title
+    is PERMITTED if it has been defined in the abstract.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "Identifying the “Building Blocks” of a Transformative WIA: A Comprehensive Literature Review"
+    dom.front_matter.title = title_text
+    dom.front_matter.abstract = (
+        "Whole-institution approaches (WIA) have become a promising instrument promoting holistic "
+        "implementation of sustainability in the global discourse on Education for Sustainable Development."
+    )
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    dom.raw_paragraphs.append(Paragraph(
+        id="p2", text=dom.front_matter.abstract, runs=[Run(text=dom.front_matter.abstract)],
+        source="body", docx_para_index=1, style_name="Normal"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 0, f"Expected no title acronym issues when defined in abstract, got: {acronym_issues}"
+
+
+def test_title_acronym_permitted_standard(jsd_profile):
+    """
+    Standard well-known acronyms permitted by SAGE (UNESCO, DNA, WHO, etc.)
+    must NOT be flagged in article titles.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "A Global Assessment of UNESCO Guidelines on Education for Sustainable Development"
+    dom.front_matter.title = title_text
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 0
+
+
+def test_title_acronym_no_duplicate_queries(jsd_profile):
+    """
+    Multiple occurrences of the same unexplained acronym in title must NOT create duplicate queries.
+    """
+    from journal_engine.core.orchestrator import EditorialOrchestrator
+    dom = DocumentDOM()
+    title_text = "A Transformative WIA: Assessing WIA in Practice"
+    dom.front_matter.title = title_text
+    dom.front_matter.abstract = "This article reviews institutional transformation."
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    dom.raw_paragraphs.append(Paragraph(
+        id="p2", text=dom.front_matter.abstract, runs=[Run(text=dom.front_matter.abstract)],
+        source="body", docx_para_index=1, style_name="Normal"
+    ))
+    orchestrator = EditorialOrchestrator(jsd_profile)
+    all_issues, author_queries, notes, score = orchestrator.run_pipeline(dom)
+    wia_queries = [q for q in author_queries if "WIA" in q.text]
+    assert len(wia_queries) == 1, f"Expected exactly 1 author query for WIA, got {len(wia_queries)}: {wia_queries}"
+
+
+def test_title_acronym_unrelated_words_accidental_initials(jsd_profile):
+    """
+    Regression test: Unrelated words elsewhere in the title whose initials happen
+    to spell 'WIA' (e.g. 'Water In Africa') must NOT falsely count as its expansion.
+    The unexplained 'WIA' at the end must be flagged.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "Water In Africa: A Critical Study of WIA Implementation"
+    dom.front_matter.title = title_text
+    dom.front_matter.abstract = "This study examines rural water systems in eastern sub-Saharan communities."
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    dom.raw_paragraphs.append(Paragraph(
+        id="p2", text=dom.front_matter.abstract, runs=[Run(text=dom.front_matter.abstract)],
+        source="body", docx_para_index=1, style_name="Normal"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 1
+    assert acronym_issues[0].original == "WIA"
+
+
+def test_title_acronym_western_indigenous_agriculture(jsd_profile):
+    """
+    Regression test: 'Western Indigenous Agriculture' has initials W-I-A, but does
+    not locally expand the trailing acronym in 'A Comparative Analysis of WIA'.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "Western Indigenous Agriculture: A Comparative Analysis of WIA"
+    dom.front_matter.title = title_text
+    dom.front_matter.abstract = "A study of agricultural paradigms in western geographic regions."
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    dom.raw_paragraphs.append(Paragraph(
+        id="p2", text=dom.front_matter.abstract, runs=[Run(text=dom.front_matter.abstract)],
+        source="body", docx_para_index=1, style_name="Normal"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 1
+    assert acronym_issues[0].original == "WIA"
+
+
+def test_title_acronym_abstract_mention_without_definition(jsd_profile):
+    """
+    Regression test: Per SAGE Style Guide p. 7, acronym retained without expansion in title
+    is permitted only when DEFINED in the abstract. Merely using/mentioning 'WIA' in the
+    abstract without providing its expansion does NOT satisfy the rule.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "Transformative WIA: A Literature Review"
+    dom.front_matter.title = title_text
+    # Abstract uses 'WIA' but never defines what WIA stands for
+    dom.front_matter.abstract = "The WIA has become an increasingly popular instrument across educational systems."
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    dom.raw_paragraphs.append(Paragraph(
+        id="p2", text=dom.front_matter.abstract, runs=[Run(text=dom.front_matter.abstract)],
+        source="body", docx_para_index=1, style_name="Normal"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 1
+    assert acronym_issues[0].original == "WIA"
+
+
+def test_title_acronym_plural_and_delimiter_forms(jsd_profile):
+    """
+    Regression test: Plural form 'Whole-institution approaches (WIAs)' and delimiter
+    forms 'Whole-Institution Approach: WIA' or 'WIA - Whole-Institution Approach'
+    must be recognized as valid local expansions.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+
+    # Case 1: Plural parenthetical
+    dom1 = DocumentDOM()
+    dom1.front_matter.title = "Whole-institution approaches (WIAs) in Higher Education"
+    dom1.raw_paragraphs.append(Paragraph(id="p1", text=dom1.front_matter.title, runs=[Run(text=dom1.front_matter.title)], source="body", docx_para_index=0, style_name="Title"))
+    assert len([i for i in checker.check(dom1, jsd_profile) if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]) == 0
+
+    # Case 2: Colon delimiter syntax
+    dom2 = DocumentDOM()
+    dom2.front_matter.title = "Whole-Institution Approach: WIA in Practice"
+    dom2.raw_paragraphs.append(Paragraph(id="p1", text=dom2.front_matter.title, runs=[Run(text=dom2.front_matter.title)], source="body", docx_para_index=0, style_name="Title"))
+    assert len([i for i in checker.check(dom2, jsd_profile) if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]) == 0
+
+    # Case 3: Dash delimiter syntax
+    dom3 = DocumentDOM()
+    dom3.front_matter.title = "WIA - Whole-Institution Approach: A Critical Review"
+    dom3.raw_paragraphs.append(Paragraph(id="p1", text=dom3.front_matter.title, runs=[Run(text=dom3.front_matter.title)], source="body", docx_para_index=0, style_name="Title"))
+    assert len([i for i in checker.check(dom3, jsd_profile) if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]) == 0
+
+
+def test_title_acronym_roman_numerals_and_degrees(jsd_profile):
+    """
+    Regression test: Roman numerals (Part II, Volume IV) and standard degree abbreviations
+    (PhD, MA, MSc) explicitly cited in SAGE Guide p. 28 must NOT produce queries.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "Educational Policy in the 21st Century (Part II): Perspectives from PhD and MA Graduates"
+    dom.front_matter.title = title_text
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 0
+
+
+def test_title_acronym_singular_and_plural_deduplication(jsd_profile):
+    """
+    Regression test: When both singular ('WIA') and plural ('WIAs') appear in the title,
+    they are deduplicated by their base acronym and generate exactly one query.
+    """
+    from journal_engine.checkers.front_matter import FrontMatterChecker
+    checker = FrontMatterChecker()
+    dom = DocumentDOM()
+    title_text = "Implementation of WIA and Comparative Assessment of WIAs Across Institutions"
+    dom.front_matter.title = title_text
+    dom.raw_paragraphs.append(Paragraph(
+        id="p1", text=title_text, runs=[Run(text=title_text)],
+        source="body", docx_para_index=0, style_name="Title"
+    ))
+    issues = checker.check(dom, jsd_profile)
+    acronym_issues = [i for i in issues if i.rule_id == "TITLE_UNEXPANDED_ACRONYM"]
+    assert len(acronym_issues) == 1
+    assert acronym_issues[0].original == "WIA"
+
 

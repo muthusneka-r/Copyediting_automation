@@ -2,7 +2,7 @@ import hashlib
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple, Set
 
 logger = logging.getLogger(__name__)
@@ -149,7 +149,7 @@ class AnalysisTracker:
             if not doc:
                 return
 
-            with transaction.atomic():
+            with transaction.atomic():  # type: ignore
                 for item in batch_items:
                     item_id = str(item.get("id", ""))
                     item_text = item.get("text", "")
@@ -247,7 +247,7 @@ class AnalysisTracker:
             "document_version": doc.file_fingerprint,
             "title": doc.title,
             "total_records": len(records_data),
-            "exported_at": datetime.utcnow().isoformat() + "Z",
+            "exported_at": datetime.now(timezone.utc).isoformat(),
             "analysis_records": records_data
         }
 
@@ -271,7 +271,7 @@ class AnalysisTracker:
         doc = cls.get_or_create_document(doc_id, doc_ver, title=title)
         count = 0
 
-        with transaction.atomic():
+        with transaction.atomic():  # type: ignore
             for r in records:
                 p_id = r.get("paragraph_id", "")
                 c_id = r.get("condition_id", "")
@@ -384,7 +384,10 @@ class AnalysisTracker:
         batch_id: str = "",
         empty_pages: Optional[List[int]] = None,
         config_name: str = "sage_india.json",
-        target_language: str = "uk"
+        target_language: str = "uk",
+        is_selection: bool = False,
+        gemini_handler: Optional[Any] = None,
+        global_indices: Optional[List[int]] = None
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         """
         Persists a batch of paragraphs covering page_start to page_end.
@@ -409,7 +412,7 @@ class AnalysisTracker:
         content_changed = False
         batch_issues = []
 
-        with transaction.atomic():
+        with transaction.atomic():  # type: ignore
             # Acquire row lock to ensure concurrency safety on ledger and revision state
             doc = AnalysisDocument.objects.select_for_update().get(document_id=session_id)
 
@@ -437,11 +440,16 @@ class AnalysisTracker:
                     doc.metadata = meta
                     doc.save(update_fields=["metadata", "updated_at"])
 
+            from journal_engine.core.rules_db import ProfileDB
+            profile = ProfileDB.load_profile(config_name or (doc.metadata and doc.metadata.get("config")) or "sage_india.json")
+            active_checkers = profile.get("checkers", [])
+            has_references_checker = "references" in active_checkers
+
             is_jsd = (
                 config_name in ["jsd.json", "jsd"]
                 or (doc.metadata and doc.metadata.get("config") in ["jsd.json", "jsd"])
-                or (doc.metadata and doc.metadata.get("reference_style") == "APA 7")
-                or (doc.metadata and doc.metadata.get("publisher") == "JSD Journal")
+                or (profile.get("reference_style") == "APA 7")
+                or (profile.get("publisher") == "JSD Journal")
             )
 
             # Detect whether we are in a References section
@@ -460,16 +468,32 @@ class AnalysisTracker:
             active_bib_p_ids: Set[str] = set()
 
             for idx, p in enumerate(paragraphs):
-                # Calculate assigned page number
-                p_page = page_start + min(pages_span - 1, int(idx * pages_span / max(1, total_p)))
                 p_text = getattr(p, "text", "")
                 c_hash = compute_content_hash(p_text)
+
+                # Determine stable document paragraph location
+                has_global = bool(global_indices and len(global_indices) > 0)
+                p_loc = getattr(p, "docx_para_index", None)
+                if p_loc is None:
+                    p_loc = global_indices[idx] if (global_indices and idx < len(global_indices)) else idx
+
+                # Calculate assigned page number
+                p_page = page_start + min(pages_span - 1, int(idx * pages_span / max(1, total_p)))
                 
-                # Robust paragraph identity: bound to page, occurrence index, and content hash
-                hash_key = (p_page, c_hash)
-                page_hash_counts[hash_key] = page_hash_counts.get(hash_key, 0) + 1
-                occ_num = page_hash_counts[hash_key]
-                p_id = f"p_pg{p_page}_occ{occ_num}_{c_hash[:12]}"
+                # Robust paragraph identity:
+                # In selection mode with global indices, bind identity to stable document paragraph location + hash.
+                # In selection mode without global indices, bind identity to page number + local location + hash.
+                # In full document mode, bind to page number, occurrence, and hash.
+                if is_selection or has_global:
+                    if has_global:
+                        p_id = f"p_loc{p_loc}_{c_hash[:12]}"
+                    else:
+                        p_id = f"p_pg{p_page}_loc{p_loc}_{c_hash[:12]}"
+                else:
+                    hash_key = (p_page, c_hash)
+                    page_hash_counts[hash_key] = page_hash_counts.get(hash_key, 0) + 1
+                    occ_num = page_hash_counts[hash_key]
+                    p_id = f"p_pg{p_page}_occ{occ_num}_{c_hash[:12]}"
                 active_p_ids.add(p_id)
 
                 p_style = getattr(p, "style_name", "Normal")
@@ -523,30 +547,36 @@ class AnalysisTracker:
                             "result": {
                                 "text": p_text,
                                 "style": p_style,
-                                "para_index": idx,
+                                "para_index": p_loc,
+                                "global_para_index": p_loc,
                                 "page_number": p_page,
                                 "is_reference": in_references_section
                             }
                         }
                     )
 
-                # Extract citations if not inside references section
-                if not in_references_section:
+                # Extract citations if not inside references section and references checker is active
+                if not in_references_section and has_references_checker:
                     if is_jsd:
                         from journal_engine.checkers.jsd_references import parse_jsd_citations, RULE_ID_JSD_REF
-                        jsd_cits = parse_jsd_citations(p_text, page_number=p_page, para_index=idx)
+                        jsd_cits = parse_jsd_citations(p_text, page_number=p_page, para_index=p_loc)
                         for c_idx, cit in enumerate(jsd_cits):
                             c_type = cit.get("type", "author_year")
                             c_raw = cit.get("raw", "")
                             c_start = cit.get("start", 0)
+                            c_end = cit.get("end", 0)
                             c_p_id = f"{p_id}_jsd_{c_type}_{c_idx}_{c_start}"
                             active_citation_p_ids.add(c_p_id)
 
-                            outcome = "provisional"
+                            outcome = "pending_document_validation" if is_selection else "provisional"
                             is_provisional = True
-                            severity = "Warning"
-                            classification = "PROVISIONAL"
-                            msg = f"JSD Citation Provisional: Citation '{c_raw}' on page {p_page} awaits document-wide reference validation."
+                            severity = "Info" if is_selection else "Warning"
+                            classification = "PENDING_DOCUMENT_VALIDATION" if is_selection else "PROVISIONAL"
+                            msg = (
+                                f"Citation '{c_raw}' detected. Reference matching requires full-document analysis."
+                                if is_selection else
+                                f"JSD Citation Provisional: Citation '{c_raw}' on page {p_page} awaits document-wide reference validation."
+                            )
                             corrected = None
 
                             if c_type == "numeric_discrepancy":
@@ -566,6 +596,14 @@ class AnalysisTracker:
                                 classification = "DISCREPANCY"
                                 msg = f"JSD Style Requirement (APA 7): In narrative citations, spell out 'and' instead of using an ampersand ('&') between author names."
                                 corrected = c_raw.replace("&", "and")
+
+                            cit["para_index"] = p_loc
+                            cit["global_para_index"] = p_loc
+                            cit["char_start"] = c_start
+                            cit["char_end"] = c_end
+                            cit["citation_id"] = c_p_id
+                            cit["validation_status"] = outcome
+                            cit["classification"] = classification
 
                             AnalysisRecord.objects.update_or_create(
                                 document=doc,
@@ -592,7 +630,11 @@ class AnalysisTracker:
                                 "is_provisional": is_provisional,
                                 "confidence": 0.95 if is_provisional else 1.0,
                                 "page_number": p_page,
-                                "para_index": idx,
+                                "para_index": p_loc,
+                                "global_para_index": p_loc,
+                                "char_start": c_start,
+                                "char_end": c_end,
+                                "citation_id": c_p_id,
                                 "original": c_raw,
                                 "corrected": corrected,
                                 "message": msg,
@@ -601,9 +643,17 @@ class AnalysisTracker:
                     else:
                         # 1. Numeric citations
                         n_cits = parse_numeric_citations(p_text)
-                        for nc in n_cits:
-                            nc_p_id = f"{p_id}_nc_{nc['start']}"
+                        for c_idx, nc in enumerate(n_cits):
+                            nc_p_id = f"{p_id}_nc_{nc['start']}_{c_idx}"
                             active_citation_p_ids.add(nc_p_id)
+                            outcome = "pending_document_validation" if is_selection else "provisional"
+                            severity = "Info" if is_selection else "Warning"
+                            classification = "PENDING_DOCUMENT_VALIDATION" if is_selection else "PROVISIONAL"
+                            msg = (
+                                f"Citation '{nc['raw']}' detected. Reference matching requires full-document analysis."
+                                if is_selection else
+                                f"Citation '{nc['raw']}' awaits document-wide reference validation."
+                            )
                             AnalysisRecord.objects.update_or_create(
                                 document=doc,
                                 paragraph_id=nc_p_id,
@@ -613,7 +663,7 @@ class AnalysisTracker:
                                     "content_hash": c_hash,
                                     "scope": "paragraph",
                                     "status": "completed",
-                                    "validation_outcome": "provisional",
+                                    "validation_outcome": outcome,
                                     "page_number": p_page,
                                     "batch_id": batch_id,
                                     "revision": doc.revision,
@@ -621,30 +671,47 @@ class AnalysisTracker:
                                         "type": "numeric",
                                         "keys": nc["keys"],
                                         "raw": nc["raw"],
-                                        "para_index": idx,
+                                        "para_index": p_loc,
+                                        "global_para_index": p_loc,
                                         "page_number": p_page,
                                         "char_start": nc["start"],
-                                        "char_end": nc["end"]
+                                        "char_end": nc["end"],
+                                        "citation_id": nc_p_id,
+                                        "validation_status": outcome,
+                                        "classification": classification,
                                     }
                                 }
                             )
                             batch_issues.append({
                                 "rule_id": "MISSING_REFERENCE_INFORMATION",
                                 "category": "References",
-                                "severity": "Warning",
-                                "message": f"Citation '{nc['raw']}' awaits document-wide reference validation.",
+                                "severity": severity,
+                                "classification": classification,
+                                "message": msg,
                                 "original": nc["raw"],
                                 "page_number": p_page,
-                                "para_index": idx,
-                                "validation_outcome": "provisional",
+                                "para_index": p_loc,
+                                "global_para_index": p_loc,
+                                "char_start": nc["start"],
+                                "char_end": nc["end"],
+                                "citation_id": nc_p_id,
+                                "validation_outcome": outcome,
                                 "is_provisional": True
                             })
 
                         # 2. Author-date citations
                         ay_cits = parse_citations(p_text)
-                        for auth, yr, full_cit in ay_cits:
-                            ay_p_id = f"{p_id}_ay_{auth}_{yr}"
+                        for c_idx, (auth, yr, full_cit) in enumerate(ay_cits):
+                            ay_p_id = f"{p_id}_ay_{auth}_{yr}_{c_idx}"
                             active_citation_p_ids.add(ay_p_id)
+                            outcome = "pending_document_validation" if is_selection else "provisional"
+                            severity = "Info" if is_selection else "Warning"
+                            classification = "PENDING_DOCUMENT_VALIDATION" if is_selection else "PROVISIONAL"
+                            msg = (
+                                f"Citation '{full_cit}' detected. Reference matching requires full-document analysis."
+                                if is_selection else
+                                f"Citation '{full_cit}' awaits document-wide reference validation."
+                            )
                             AnalysisRecord.objects.update_or_create(
                                 document=doc,
                                 paragraph_id=ay_p_id,
@@ -654,7 +721,7 @@ class AnalysisTracker:
                                     "content_hash": c_hash,
                                     "scope": "paragraph",
                                     "status": "completed",
-                                    "validation_outcome": "provisional",
+                                    "validation_outcome": outcome,
                                     "page_number": p_page,
                                     "batch_id": batch_id,
                                     "revision": doc.revision,
@@ -663,28 +730,39 @@ class AnalysisTracker:
                                         "author": auth,
                                         "year": yr,
                                         "raw": full_cit,
-                                        "para_index": idx,
-                                        "page_number": p_page
+                                        "para_index": p_loc,
+                                        "global_para_index": p_loc,
+                                        "page_number": p_page,
+                                        "char_start": 0,
+                                        "char_end": len(full_cit),
+                                        "citation_id": ay_p_id,
+                                        "validation_status": outcome,
+                                        "classification": classification,
                                     }
                                 }
                             )
                             batch_issues.append({
                                 "rule_id": "MISSING_REFERENCE_INFORMATION",
                                 "category": "References",
-                                "severity": "Warning",
-                                "message": f"Citation '{full_cit}' awaits document-wide reference validation.",
+                                "severity": severity,
+                                "classification": classification,
+                                "message": msg,
                                 "original": full_cit,
                                 "page_number": p_page,
-                                "para_index": idx,
-                                "validation_outcome": "provisional",
+                                "para_index": p_loc,
+                                "global_para_index": p_loc,
+                                "char_start": 0,
+                                "char_end": len(full_cit),
+                                "citation_id": ay_p_id,
+                                "validation_outcome": outcome,
                                 "is_provisional": True
                             })
-                else:
+                elif in_references_section and has_references_checker:
                     # Inside references section: Extract bibliography entry
                     if is_jsd:
                         from journal_engine.checkers.jsd_references import parse_jsd_reference_entry, RULE_ID_JSD_REF
-                        ref_entry = parse_jsd_reference_entry(p_text, idx=idx)
-                        jsd_bib_id = f"{p_id}_jsd_bib_{idx}"
+                        ref_entry = parse_jsd_reference_entry(p_text, idx=p_loc)
+                        jsd_bib_id = f"{p_id}_jsd_bib_{p_loc}"
                         active_bib_p_ids.add(jsd_bib_id)
                         AnalysisRecord.objects.update_or_create(
                             document=doc,
@@ -707,7 +785,8 @@ class AnalysisTracker:
                                     "has_year_in_parens": ref_entry["has_year_in_parens"],
                                     "uses_spelled_and": ref_entry["uses_spelled_and"],
                                     "sort_key": ref_entry["sort_key"],
-                                    "para_index": idx,
+                                    "para_index": p_loc,
+                                    "global_para_index": p_loc,
                                     "page_number": p_page,
                                 }
                             }
@@ -722,7 +801,8 @@ class AnalysisTracker:
                                 "is_provisional": False,
                                 "confidence": 1.0,
                                 "page_number": p_page,
-                                "para_index": idx,
+                                "para_index": p_loc,
+                                "global_para_index": p_loc,
                                 "original": p_text,
                                 "corrected": p_text.replace(" and ", ", & "),
                                 "message": "JSD Style Requirement (APA 7): Reference list entries must use an ampersand ('&') rather than 'and' before the final author.",
@@ -738,7 +818,8 @@ class AnalysisTracker:
                                 "is_provisional": False,
                                 "confidence": 0.9,
                                 "page_number": p_page,
-                                "para_index": idx,
+                                "para_index": p_loc,
+                                "global_para_index": p_loc,
                                 "original": p_text,
                                 "corrected": None,
                                 "message": "JSD Style Requirement (APA 7): Publication year must be enclosed in parentheses immediately following the author name(s) (e.g. '(2022)').",
@@ -765,7 +846,8 @@ class AnalysisTracker:
                                         "type": "numeric",
                                         "key": num_ref["key"],
                                         "raw": num_ref["raw"],
-                                        "para_index": idx,
+                                        "para_index": p_loc,
+                                        "global_para_index": p_loc,
                                         "page_number": p_page
                                     }
                                 }
@@ -792,42 +874,66 @@ class AnalysisTracker:
                                             "authors": b_authors,
                                             "year": b_year,
                                             "raw": p_text,
-                                            "para_index": idx,
+                                            "para_index": p_loc,
+                                            "global_para_index": p_loc,
                                             "page_number": p_page
                                         }
                                     }
                                 )
 
-            # Invalidate any obsolete records on these pages that are not in the new batch
-            obsolete_source = AnalysisRecord.objects.filter(
-                document=doc,
-                condition_id="SOURCE_TEXT",
-                page_number__in=batch_pages,
-                status__in=["completed", "pending", "processing"]
-            ).exclude(paragraph_id__in=active_p_ids)
-            if obsolete_source.exists():
-                obsolete_source.update(status="invalidated")
-                content_changed = True
+            # Invalidate any obsolete records:
+            # If selection analysis or paragraph chunking with global indices, only invalidate records
+            # at the exact paragraph locations in this batch whose content hash has changed.
+            if is_selection or has_global:
+                batch_loc_hashes = {}
+                for idx, p in enumerate(paragraphs):
+                    loc = getattr(p, "docx_para_index", None)
+                    if loc is None:
+                        loc = global_indices[idx] if (global_indices and idx < len(global_indices)) else idx
+                    p_page = page_start + min(pages_span - 1, int(idx * pages_span / max(1, total_p)))
+                    batch_loc_hashes[(loc, p_page)] = compute_content_hash(getattr(p, "text", ""))
 
-            obsolete_cits = AnalysisRecord.objects.filter(
-                document=doc,
-                condition_id="REF_CITATION_EXTRACT",
-                page_number__in=batch_pages,
-                status__in=["completed", "pending", "processing"]
-            ).exclude(paragraph_id__in=active_citation_p_ids)
-            if obsolete_cits.exists():
-                obsolete_cits.update(status="invalidated")
-                content_changed = True
+                for (loc, p_page), p_hash in batch_loc_hashes.items():
+                    prefix = f"p_loc{loc}_" if has_global else f"p_pg{p_page}_loc{loc}_"
+                    stale_recs = AnalysisRecord.objects.filter(
+                        document=doc,
+                        paragraph_id__startswith=prefix,
+                        status__in=["completed", "pending", "processing"]
+                    ).exclude(content_hash=p_hash)
+                    if stale_recs.exists():
+                        stale_recs.update(status="invalidated")
+                        content_changed = True
+            else:
+                # Full document/page invalidation
+                obsolete_source = AnalysisRecord.objects.filter(
+                    document=doc,
+                    condition_id="SOURCE_TEXT",
+                    page_number__in=batch_pages,
+                    status__in=["completed", "pending", "processing"]
+                ).exclude(paragraph_id__in=active_p_ids)
+                if obsolete_source.exists():
+                    obsolete_source.update(status="invalidated")
+                    content_changed = True
 
-            obsolete_bib = AnalysisRecord.objects.filter(
-                document=doc,
-                condition_id="REF_BIBLIOGRAPHY_EXTRACT",
-                page_number__in=batch_pages,
-                status__in=["completed", "pending", "processing"]
-            ).exclude(paragraph_id__in=active_bib_p_ids)
-            if obsolete_bib.exists():
-                obsolete_bib.update(status="invalidated")
-                content_changed = True
+                obsolete_cits = AnalysisRecord.objects.filter(
+                    document=doc,
+                    condition_id="REF_CITATION_EXTRACT",
+                    page_number__in=batch_pages,
+                    status__in=["completed", "pending", "processing"]
+                ).exclude(paragraph_id__in=active_citation_p_ids)
+                if obsolete_cits.exists():
+                    obsolete_cits.update(status="invalidated")
+                    content_changed = True
+
+                obsolete_bib = AnalysisRecord.objects.filter(
+                    document=doc,
+                    condition_id="REF_BIBLIOGRAPHY_EXTRACT",
+                    page_number__in=batch_pages,
+                    status__in=["completed", "pending", "processing"]
+                ).exclude(paragraph_id__in=active_bib_p_ids)
+                if obsolete_bib.exists():
+                    obsolete_bib.update(status="invalidated")
+                    content_changed = True
 
             # If content changed on this page range, invalidate dependent document-level findings
             if content_changed:
@@ -837,14 +943,160 @@ class AnalysisTracker:
                     doc.revision += 1
                     doc.save(update_fields=["status", "revision", "updated_at"])
 
+        # Run session-wide citation revalidation across all merged citations and references
+        session_issues, session_stats = cls.revalidate_session_citations(
+            session_id=session_id,
+            gemini_handler=gemini_handler,
+            is_selection=is_selection,
+            config_name=config_name
+        )
+
         summary = {
             "session_id": session_id,
             "revision": doc.revision,
             "status": doc.status,
             "received_pages": pt.get("received_pages", []),
             "empty_pages": pt.get("empty_pages", []),
+            "citation_stats": session_stats,
         }
-        return batch_issues, summary
+        # If session has citations/references, return consolidated session issues
+        return session_issues if session_issues is not None else batch_issues, summary
+
+    @classmethod
+    def revalidate_session_citations(
+        cls,
+        session_id: str,
+        gemini_handler: Optional[Any] = None,
+        is_selection: bool = False,
+        config_name: Optional[str] = None
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Revalidates all citations in the document session against all extracted references.
+        Uses deterministic matching first, and falls back to Gemini AI matching with
+        evidence verification if available.
+        Updates persistent AnalysisRecords for each citation.
+        """
+        from api_app.models import AnalysisDocument, AnalysisRecord
+
+        doc = AnalysisDocument.objects.filter(document_id=session_id).first()
+        if not doc:
+            return [], {}
+
+        completeness, bib_status, missing_pages = cls.verify_completeness(session_id)
+        if is_selection:
+            completeness = "partial"
+
+        # Collect active completed citations
+        citation_recs = list(AnalysisRecord.objects.filter(
+            document=doc,
+            condition_id="REF_CITATION_EXTRACT",
+            status="completed"
+        ))
+        all_citations = []
+        for r in citation_recs:
+            c_res = dict(r.result)
+            c_res.setdefault("para_index", c_res.get("docx_para_index", c_res.get("global_para_index", 0)))
+            c_res.setdefault("global_para_index", c_res["para_index"])
+            c_res.setdefault("char_start", c_res.get("start", c_res.get("char_start", 0)))
+            c_res.setdefault("char_end", c_res.get("end", c_res.get("char_end", 0)))
+            c_res.setdefault("page_number", r.page_number or 1)
+            c_res.setdefault("citation_id", r.paragraph_id)
+            all_citations.append(c_res)
+
+        # Collect active completed bibliography entries
+        bib_recs = list(AnalysisRecord.objects.filter(
+            document=doc,
+            condition_id="REF_BIBLIOGRAPHY_EXTRACT",
+            status="completed"
+        ))
+        all_bibliography = [r.result for r in bib_recs]
+
+        resolved_config = config_name or (doc.metadata and doc.metadata.get("config")) or "sage_india.json"
+        from journal_engine.core.rules_db import ProfileDB
+        profile = ProfileDB.load_profile(resolved_config)
+        active_checkers = profile.get("checkers", [])
+        has_references_checker = "references" in active_checkers
+
+        if not has_references_checker or not all_citations:
+            return [], {
+                "total_citations": len(all_citations),
+                "matched_citations": 0,
+                "missing_citations": 0,
+                "unresolved_citations": 0,
+                "provisional_citations": 0,
+            }
+
+        is_jsd = (
+            resolved_config in ["jsd.json", "jsd"]
+            or (doc.metadata and doc.metadata.get("config") in ["jsd.json", "jsd"])
+            or (profile.get("reference_style") == "APA 7")
+            or (profile.get("publisher") == "JSD Journal")
+        )
+
+        if is_jsd:
+            from journal_engine.checkers.jsd_references import validate_jsd_document_references
+            bib_texts = [b.get("raw", "") if isinstance(b, dict) else str(b) for b in all_bibliography]
+            resolved_citation_issues, citation_stats = validate_jsd_document_references(
+                citations=all_citations,
+                bibliography_texts=bib_texts,
+                completeness=completeness,
+                bib_status=bib_status,
+                is_selection=is_selection,
+                llm_handler=gemini_handler
+            )
+        else:
+            from journal_engine.checkers.references import revalidate_cross_document_citations
+            resolved_citation_issues, citation_stats = revalidate_cross_document_citations(
+                citations=all_citations,
+                bibliography=all_bibliography,
+                completeness=completeness,
+                bib_status=bib_status,
+                is_selection=is_selection,
+                llm_handler=gemini_handler
+            )
+
+        # Update AnalysisRecord validation_outcome and result for each citation
+        issue_map = {}
+        for iss in resolved_citation_issues:
+            c_id = iss.get("citation_id")
+            if c_id:
+                issue_map[c_id] = iss
+            p_page = iss.get("page_number", 1)
+            p_para = iss.get("global_para_index", iss.get("para_index", 0))
+            p_orig = (iss.get("original") or "").strip()
+            p_start = iss.get("char_start", 0)
+            issue_map[(p_page, p_para, p_orig, p_start)] = iss
+            issue_map[(p_para, p_orig, p_start)] = iss
+            issue_map[(p_para, p_orig)] = iss
+
+        for r in citation_recs:
+            c_res = dict(r.result)
+            c_raw = (c_res.get("raw") or "").strip()
+            c_page = r.page_number or 1
+            c_para = c_res.get("global_para_index", c_res.get("para_index", 0))
+            c_start = c_res.get("char_start", c_res.get("start", 0))
+            matching_iss = (
+                issue_map.get(r.paragraph_id)
+                or issue_map.get((c_page, c_para, c_raw, c_start))
+                or issue_map.get((c_para, c_raw, c_start))
+                or issue_map.get((c_para, c_raw))
+            )
+            if matching_iss:
+                val_outcome = matching_iss.get("validation_outcome", "pending_document_validation")
+                r.validation_outcome = val_outcome
+                c_res["validation_status"] = val_outcome
+                c_res["classification"] = matching_iss.get("classification", "PENDING_DOCUMENT_VALIDATION")
+                r.result = c_res
+                r.save(update_fields=["validation_outcome", "result", "checked_at"])
+            else:
+                # If citation is not in issues, it was MATCHED!
+                r.validation_outcome = "matched"
+                c_res["validation_status"] = "matched"
+                c_res["classification"] = "MATCHED"
+                r.result = c_res
+                r.save(update_fields=["validation_outcome", "result", "checked_at"])
+
+        return resolved_citation_issues, citation_stats
 
     @classmethod
     def verify_completeness(
@@ -901,7 +1153,8 @@ class AnalysisTracker:
         cls,
         session_id: str,
         expected_total_pages: Optional[int] = None,
-        config_name: str = "sage_india.json"
+        config_name: str = "sage_india.json",
+        gemini_handler: Optional[Any] = None
     ) -> Dict[str, Any]:
         """
         Finalizes a document session.
@@ -955,36 +1208,63 @@ class AnalysisTracker:
         )
         all_bibliography = [r.result for r in bib_recs]
 
-        # Determine whether JSD profile is active
+        # Determine active profile and reference configuration
+        resolved_config = config_name or (doc.metadata and doc.metadata.get("config")) or "sage_india.json"
+        from journal_engine.core.rules_db import ProfileDB
+        profile = ProfileDB.load_profile(resolved_config)
+        active_checkers = profile.get("checkers", [])
+        has_references_checker = "references" in active_checkers
+
         is_jsd = (
-            config_name in ["jsd.json", "jsd"]
+            resolved_config in ["jsd.json", "jsd"]
             or (doc.metadata and doc.metadata.get("config") in ["jsd.json", "jsd"])
-            or (doc.metadata and doc.metadata.get("reference_style") == "APA 7")
-            or (doc.metadata and doc.metadata.get("publisher") == "JSD Journal")
+            or (profile.get("reference_style") == "APA 7")
+            or (profile.get("publisher") == "JSD Journal")
         )
 
-        if is_jsd:
-            from journal_engine.checkers.jsd_references import validate_jsd_document_references
-            bib_texts = [b.get("raw", "") if isinstance(b, dict) else str(b) for b in all_bibliography]
-            resolved_citation_issues, citation_stats = validate_jsd_document_references(
-                citations=all_citations,
-                bibliography_texts=bib_texts,
-                completeness=completeness,
-                bib_status=bib_status,
-                is_selection=False
-            )
+        if has_references_checker:
+            if is_jsd:
+                from journal_engine.checkers.jsd_references import validate_jsd_document_references
+                bib_texts = [b.get("raw", "") if isinstance(b, dict) else str(b) for b in all_bibliography]
+                resolved_citation_issues, citation_stats = validate_jsd_document_references(
+                    citations=all_citations,
+                    bibliography_texts=bib_texts,
+                    completeness=completeness,
+                    bib_status=bib_status,
+                    is_selection=False,
+                    llm_handler=gemini_handler
+                )
+            else:
+                from journal_engine.checkers.references import revalidate_cross_document_citations
+                resolved_citation_issues, citation_stats = revalidate_cross_document_citations(
+                    citations=all_citations,
+                    bibliography=all_bibliography,
+                    completeness=completeness,
+                    bib_status=bib_status,
+                    is_selection=False,
+                    llm_handler=gemini_handler
+                )
         else:
-            # Revalidate citations across the document
-            resolved_citation_issues, citation_stats = revalidate_cross_document_citations(
-                citations=all_citations,
-                bibliography=all_bibliography,
-                completeness=completeness,
-                bib_status=bib_status
-            )
+            resolved_citation_issues = []
+            citation_stats = {
+                "total_citations": 0,
+                "matched_citations": 0,
+                "missing_citations": 0,
+                "discrepancy_citations": 0,
+                "provisional_citations": 0,
+                "unresolved_citations": 0,
+                "total_bibliography_entries": 0,
+                "extra_references": 0,
+            }
 
         # Build document-level issues if bibliography missing
         final_issues = list(resolved_citation_issues)
-        if bib_status == "not_detected" and len(all_citations) > 0 and completeness == "complete":
+        if has_references_checker and bib_status == "not_detected" and len(all_citations) > 0 and completeness == "complete":
+            req_note = (
+                "APA 7th Edition: Every manuscript citing references must include a complete References section."
+                if is_jsd else
+                f"{profile.get('publisher', 'Publisher')} Style: Every manuscript citing references must include a complete References section."
+            )
             final_issues.append({
                 "rule_id": "MISSING_BIBLIOGRAPHY_SECTION",
                 "category": "References",
@@ -998,8 +1278,112 @@ class AnalysisTracker:
                 "original": "",
                 "corrected": None,
                 "message": "Manuscript contains in-text citations but lacks a References/Bibliography section.",
-                "jsd_requirement": "APA 7th Edition: Every manuscript citing references must include a complete References section.",
+                "jsd_requirement": req_note,
+                "style_requirement": req_note,
             })
+
+        # Run document-wide checkers specified in the profile (front_matter, back_matter, headings, tables_figures, consistency)
+        source_recs = AnalysisRecord.objects.filter(
+            document=doc,
+            condition_id="SOURCE_TEXT",
+            status="completed"
+        )
+        if source_recs.exists() and completeness == "complete":
+            try:
+                sorted_sources = sorted(
+                    list(source_recs),
+                    key=lambda r: (r.result or {}).get("global_para_index", (r.result or {}).get("para_index", 0))
+                )
+                from journal_engine.dom import DocumentDOM, Paragraph as DomPara, Run as DomRun
+                from journal_engine.classifier import StructureClassifier
+                from journal_engine.metadata import MetadataValidator
+                from journal_engine.core.orchestrator import EditorialOrchestrator
+
+                full_dom = DocumentDOM()
+                for s_idx, s_rec in enumerate(sorted_sources):
+                    s_data = s_rec.result or {}
+                    s_text = s_data.get("text", "")
+                    s_style = s_data.get("style", "Normal")
+                    s_g_idx = s_data.get("global_para_index", s_idx)
+                    full_dom.raw_paragraphs.append(DomPara(
+                        id=f"doc_p_{s_g_idx}",
+                        text=s_text,
+                        runs=[DomRun(text=s_text)],
+                        source="body",
+                        docx_para_index=s_g_idx,
+                        style_name=s_style,
+                    ))
+
+                full_dom = StructureClassifier().classify(full_dom)
+                full_dom.front_matter, _ = MetadataValidator().validate(full_dom.front_matter)
+
+                doc_wide_checkers = [c for c in active_checkers if c in {"front_matter", "back_matter", "headings", "tables_figures", "consistency"}]
+                if doc_wide_checkers:
+                    doc_orch = EditorialOrchestrator({**profile, "checkers": doc_wide_checkers})
+                    doc_wf_issues, doc_wf_queries, _, _ = doc_orch.run_pipeline(full_dom)
+
+                    existing_keys = {
+                        (iss.get("rule_id"), iss.get("global_para_index", iss.get("para_index", -1)), iss.get("original", ""))
+                        for iss in final_issues
+                    }
+
+                    for d_iss in doc_wf_issues:
+                        if d_iss.status == "Pass":
+                            continue
+                        is_doc_lvl = (d_iss.para_index < 0) or getattr(d_iss, "is_document_level", False)
+                        p_idx = -1 if is_doc_lvl else d_iss.para_index
+                        k = (d_iss.rule_id, p_idx, d_iss.original or "")
+                        if k in existing_keys:
+                            continue
+                        existing_keys.add(k)
+                        final_issues.append({
+                            "rule_id": d_iss.rule_id,
+                            "category": d_iss.category,
+                            "severity": d_iss.severity,
+                            "message": d_iss.message,
+                            "original": d_iss.original,
+                            "corrected": d_iss.corrected,
+                            "status": d_iss.status,
+                            "fix_id": d_iss.issue_id,
+                            "para_index": p_idx,
+                            "global_para_index": p_idx,
+                            "is_document_level": is_doc_lvl,
+                            "char_start": getattr(d_iss, "char_start", -1),
+                            "char_end": getattr(d_iss, "char_end", -1),
+                            "validation_outcome": getattr(d_iss, "validation_outcome", "none"),
+                            "is_provisional": False,
+                            "classification": getattr(d_iss, "classification", "") or "NONE",
+                            "page_number": 1,
+                        })
+
+                    for d_query in doc_wf_queries:
+                        is_doc_lvl = (d_query.para_index < 0) or getattr(d_query, "is_document_level", False)
+                        p_idx = -1 if is_doc_lvl else d_query.para_index
+                        k = ("AUTHOR_QUERY", p_idx, d_query.text)
+                        if k in existing_keys:
+                            continue
+                        existing_keys.add(k)
+                        final_issues.append({
+                            "rule_id": "AUTHOR_QUERY",
+                            "category": d_query.category,
+                            "severity": "Info",
+                            "message": d_query.text,
+                            "original": "",
+                            "corrected": "",
+                            "status": "Unresolved",
+                            "fix_id": d_query.query_id,
+                            "para_index": p_idx,
+                            "global_para_index": p_idx,
+                            "is_document_level": is_doc_lvl,
+                            "char_start": getattr(d_query, "char_start", -1),
+                            "char_end": getattr(d_query, "char_end", -1),
+                            "validation_outcome": "none",
+                            "is_provisional": False,
+                            "classification": "NONE",
+                            "page_number": 1,
+                        })
+            except Exception as e:
+                logger.debug("Failed running document-wide pipeline on full_dom: %s", e)
 
         # Calculate compliance score
         deductions = 0.0
@@ -1031,7 +1415,7 @@ class AnalysisTracker:
         }
 
         # Atomically record finalization result in database under lock
-        with transaction.atomic():
+        with transaction.atomic():  # type: ignore
             doc_locked = AnalysisDocument.objects.select_for_update().get(document_id=session_id)
             # Re-check revision: don't commit if revision advanced during calculation
             if doc_locked.revision == doc.revision:

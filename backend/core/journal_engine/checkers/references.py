@@ -183,11 +183,15 @@ def revalidate_cross_document_citations(
     citations: List[Dict[str, Any]],
     bibliography: List[Dict[str, Any]],
     completeness: str = "complete",
-    bib_status: str = "detected"
+    bib_status: str = "detected",
+    is_selection: bool = False,
+    llm_handler: Optional[Any] = None
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """
     Evaluates all collected citations against all collected bibliography entries.
     Respects document completeness and bibliography detection state.
+    Uses deterministic matching first (including organization acronyms),
+    and falls back to Gemini LLM matching for difficult variants if available.
     """
     issues = []
     total_citations = len(citations)
@@ -195,78 +199,142 @@ def revalidate_cross_document_citations(
     missing_count = 0
     unresolved_count = 0
 
+    from journal_engine.checkers.jsd_references import ORGANIZATION_ALIASES
+
     # Index numeric and author-date bibliography items
     numeric_bib_keys: Set[str] = {b["key"] for b in bibliography if b.get("type") == "numeric"}
-    author_year_bib = [(b.get("authors", []), b.get("year", "")) for b in bibliography if b.get("type") == "author_year"]
+    author_year_bib = [(b.get("authors", []), b.get("year", ""), b.get("raw", ""), b) for b in bibliography if b.get("type") == "author_year"]
 
     for cit in citations:
         c_type = cit.get("type", "numeric")
         c_raw = cit.get("raw", "")
         c_page = cit.get("page_number", 1)
         c_para = cit.get("para_index", 0)
+        c_g_para = cit.get("global_para_index", c_para)
+        c_start = cit.get("start", cit.get("char_start", 0))
+        c_end = cit.get("end", cit.get("char_end", 0))
+        c_id = cit.get("citation_id")
 
         is_matched = False
+        is_needs_review = False
+        review_reason = ""
 
         if c_type == "numeric":
             keys = cit.get("keys", [])
             # All keys in the bracket must be present
             if keys and all(k in numeric_bib_keys for k in keys):
                 is_matched = True
-        elif c_type == "author_year":
+        elif c_type in ("author_year", "jsd_apa7"):
             c_auth = cit.get("author", "").lower()
             c_yr = cit.get("year", "")
-            for b_auths, b_yr in author_year_bib:
-                if any(c_auth in a.lower() for a in b_auths) and (c_yr == b_yr or not b_yr):
+            org_aliases = ORGANIZATION_ALIASES.get(c_auth.strip(), [])
+
+            for b_auths, b_yr, b_raw, b_dict in author_year_bib:
+                author_matches = any(c_auth in a.lower() for a in b_auths)
+                if not author_matches and org_aliases:
+                    if any(al in a.lower() for al in org_aliases for a in b_auths) or any(al in b_raw.lower() for al in org_aliases):
+                        author_matches = True
+
+                if author_matches and (c_yr == b_yr or not b_yr):
                     is_matched = True
                     break
 
+            # If deterministic matching did not resolve, consult Gemini if available
+            if not is_matched and llm_handler and hasattr(llm_handler, "match_citation_to_references") and bibliography:
+                try:
+                    gem_res = llm_handler.match_citation_to_references(cit, bibliography)
+                    from journal_engine.language.handlers import verify_gemini_citation_match
+                    v_outcome, v_ref, v_details = verify_gemini_citation_match(gem_res, bibliography, cit)
+                    if v_outcome == "MATCHED":
+                        is_matched = True
+                    elif v_outcome == "NEEDS_REVIEW":
+                        is_needs_review = True
+                        review_reason = v_details or "Candidate reference match requires confirmation"
+                except Exception:
+                    pass
+
         if is_matched:
             matched_count += 1
-            # Matched citations are NOT returned in issues list
             continue
 
-        # Citation is unmatched: determine semantic outcome based on completeness & bib_status
-        if completeness != "complete":
-            # Missing pages -> Outcome is provisional
-            unresolved_count += 1
+        if is_needs_review:
             issues.append({
                 "rule_id": "MISSING_REFERENCE_INFORMATION",
                 "category": "References",
                 "severity": "Warning",
-                "message": f"Citation '{c_raw}' cannot be verified: document completeness is uncertain.",
+                "classification": "NEEDS_REVIEW",
+                "validation_outcome": "needs_review",
+                "is_provisional": False,
+                "message": f"Citation '{c_raw}' on page {c_page} requires review: {review_reason}.",
                 "original": c_raw,
                 "page_number": c_page,
                 "para_index": c_para,
-                "validation_outcome": "provisional",
-                "is_provisional": True
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
+            })
+            continue
+
+        # Citation is unmatched: determine semantic outcome based on completeness & bib_status
+        if is_selection or completeness != "complete":
+            unresolved_count += 1
+            is_sel = is_selection or completeness == "partial"
+            issues.append({
+                "rule_id": "MISSING_REFERENCE_INFORMATION",
+                "category": "References",
+                "severity": "Info" if is_sel else "Warning",
+                "classification": "PENDING_DOCUMENT_VALIDATION" if is_sel else "PROVISIONAL",
+                "validation_outcome": "pending_document_validation" if is_sel else "provisional",
+                "is_provisional": True,
+                "message": (
+                    f"Citation '{c_raw}' detected. Reference matching requires full-document analysis."
+                    if is_sel else
+                    f"Citation '{c_raw}' cannot be verified: document completeness is uncertain."
+                ),
+                "original": c_raw,
+                "page_number": c_page,
+                "para_index": c_para,
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
             })
         elif bib_status != "detected":
-            # Document complete, but no References section found
             unresolved_count += 1
             issues.append({
                 "rule_id": "MISSING_REFERENCE_INFORMATION",
                 "category": "References",
                 "severity": "Warning",
+                "classification": "PROVISIONAL",
+                "validation_outcome": "unresolved",
+                "is_provisional": True,
                 "message": f"Citation '{c_raw}' unresolved: no References or Bibliography section was detected.",
                 "original": c_raw,
                 "page_number": c_page,
                 "para_index": c_para,
-                "validation_outcome": "unresolved",
-                "is_provisional": True
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
             })
         else:
-            # Completeness verified AND bibliography present -> Confirmed missing!
             missing_count += 1
             issues.append({
                 "rule_id": "MISSING_REFERENCE_INFORMATION",
                 "category": "References",
                 "severity": "Error",
+                "classification": "CONFIRMED_MISSING",
+                "validation_outcome": "confirmed_missing",
+                "is_provisional": False,
                 "message": f"Citation '{c_raw}' appears on page {c_page} but is missing from the references list.",
                 "original": c_raw,
                 "page_number": c_page,
                 "para_index": c_para,
-                "validation_outcome": "confirmed_missing",
-                "is_provisional": False
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
             })
 
     stats = {
@@ -318,6 +386,9 @@ class ReferencesChecker(Checker):
             )
 
             for iss in jsd_issues:
+                p_iss_idx = iss.get("para_index")
+                if p_iss_idx is None:
+                    p_iss_idx = -1
                 issues.append(Issue(
                     rule_id=iss["rule_id"],
                     category=iss.get("category", "References"),
@@ -325,10 +396,11 @@ class ReferencesChecker(Checker):
                     message=iss.get("message", ""),
                     original=iss.get("original", ""),
                     corrected=iss.get("corrected"),
-                    para_index=iss.get("para_index", -1),
-                    page_number=iss.get("page_number", 1),
+                    para_index=p_iss_idx,
+                    page_number=iss.get("page_number", 1) or 1,
                     validation_outcome=iss.get("validation_outcome", "none"),
                     is_provisional=iss.get("is_provisional", False),
+                    classification=iss.get("classification", "NONE"),
                     confidence=iss.get("confidence", 1.0),
                     rule_explanation=RuleExplanation(
                         rule_id=iss["rule_id"],
@@ -345,7 +417,7 @@ class ReferencesChecker(Checker):
                         message="APA 7 style requires using an ampersand (&) instead of 'and' in the reference author list.",
                         original="and",
                         corrected="&",
-                        para_index=iss.get("para_index", -1),
+                        para_index=p_iss_idx,
                         rule_explanation=RuleExplanation(
                             rule_id="APA7_AMPERSAND",
                             description="Checks for APA 7 compliant author separation.",
@@ -441,20 +513,26 @@ class ReferencesChecker(Checker):
             keys = n_cit["keys"]
             raw_str = n_cit["raw"]
             
-            if not has_references:
-                # Partial batch without bibliography section -> Provisional
+            if not has_references or getattr(dom, "is_selection", False):
+                # Partial batch without bibliography section or selection -> Pending validation
+                is_sel = getattr(dom, "is_selection", False)
                 issues.append(Issue(
                     rule_id="MISSING_REFERENCE_INFORMATION",
                     category="References",
-                    severity="Warning",
-                    message=f"Citation '{raw_str}' awaits document-wide reference validation.",
+                    severity="Info" if is_sel else "Warning",
+                    message=(
+                        f"Citation '{raw_str}' detected. Reference matching requires full-document analysis."
+                        if is_sel else
+                        f"Citation '{raw_str}' awaits document-wide reference validation."
+                    ),
                     original=raw_str,
-                    validation_outcome="provisional",
+                    validation_outcome="pending_document_validation" if is_sel else "provisional",
+                    classification="PENDING_DOCUMENT_VALIDATION" if is_sel else "PROVISIONAL",
                     is_provisional=True,
                     rule_explanation=RuleExplanation(
                         rule_id="MISSING_REFERENCE_INFORMATION",
                         description="Cross-checks citations against reference list.",
-                        reason="Provisional finding awaiting document completeness."
+                        reason="Pending full-document reference validation." if is_sel else "Provisional finding awaiting document completeness."
                     )
                 ))
             else:
@@ -463,10 +541,11 @@ class ReferencesChecker(Checker):
                     issues.append(Issue(
                         rule_id="MISSING_REFERENCE_INFORMATION",
                         category="References",
-                        severity="Warning",
+                        severity="Error",
                         message=f"Citation '{raw_str}' appears in text but entry [{', '.join(unmatched_keys)}] is missing from references list.",
                         original=raw_str,
                         validation_outcome="confirmed_missing",
+                        classification="CONFIRMED_MISSING",
                         is_provisional=False,
                         rule_explanation=RuleExplanation(
                             rule_id="MISSING_REFERENCE_INFORMATION",
@@ -486,19 +565,67 @@ class ReferencesChecker(Checker):
             matched_author = False
             matched_year = False
 
-            if not has_references:
+            if not has_references or getattr(dom, "is_selection", False):
+                is_sel = getattr(dom, "is_selection", False)
                 issues.append(Issue(
                     rule_id="MISSING_REFERENCE_INFORMATION",
                     category="References",
-                    severity="Warning",
-                    message=f"Citation '{cit_full}' awaits document-wide reference validation.",
+                    severity="Info" if is_sel else "Warning",
+                    message=(
+                        f"Citation '{cit_full}' detected. Reference matching requires full-document analysis."
+                        if is_sel else
+                        f"Citation '{cit_full}' awaits document-wide reference validation."
+                    ),
                     original=cit_full,
-                    validation_outcome="provisional",
+                    validation_outcome="pending_document_validation" if is_sel else "provisional",
+                    classification="PENDING_DOCUMENT_VALIDATION" if is_sel else "PROVISIONAL",
                     is_provisional=True,
                     rule_explanation=RuleExplanation(
                         rule_id="MISSING_REFERENCE_INFORMATION",
                         description="Cross-checks citations against reference list.",
-                        reason="Provisional finding awaiting document completeness."
+                        reason="Pending full-document reference validation." if is_sel else "Provisional finding awaiting document completeness."
+                    )
+                ))
+                continue
+
+            # Check unparseable / incomplete citations
+            if not cit_author or not cit_year:
+                issues.append(Issue(
+                    rule_id="MISSING_REFERENCE_INFORMATION",
+                    category="References",
+                    severity="Warning",
+                    message=f"Citation '{cit_full}' could not be reliably parsed into author and year.",
+                    original=cit_full,
+                    validation_outcome="unparseable",
+                    classification="UNPARSEABLE",
+                    is_provisional=False,
+                    rule_explanation=RuleExplanation(
+                        rule_id="MISSING_REFERENCE_INFORMATION",
+                        description="Cross-checks citations against reference list.",
+                        reason="Citations must be parseable to match references."
+                    )
+                ))
+                continue
+
+            # Check ambiguous citations (multiple matching references)
+            exact_author_year_refs = [
+                (ra, ry, rt, ri) for ra, ry, rt, ri in parsed_refs
+                if any(cit_author.lower() in a.lower() for a in ra) and cit_year == ry
+            ]
+            if len(exact_author_year_refs) > 1:
+                issues.append(Issue(
+                    rule_id="MISSING_REFERENCE_INFORMATION",
+                    category="References",
+                    severity="Warning",
+                    message=f"Citation '{cit_full}' is ambiguous and matches multiple reference entries.",
+                    original=cit_full,
+                    validation_outcome="ambiguous",
+                    classification="AMBIGUOUS",
+                    is_provisional=False,
+                    rule_explanation=RuleExplanation(
+                        rule_id="MISSING_REFERENCE_INFORMATION",
+                        description="Cross-checks citations against reference list.",
+                        reason="Ambiguous citation matches multiple references."
                     )
                 ))
                 continue
@@ -515,10 +642,11 @@ class ReferencesChecker(Checker):
                 issues.append(Issue(
                     rule_id="MISSING_REFERENCE_INFORMATION",
                     category="References",
-                    severity="Warning",
+                    severity="Error",
                     message=f"Citation '{cit_full}' appears in the text but is missing from the references list.",
                     original=cit_full,
                     validation_outcome="confirmed_missing",
+                    classification="CONFIRMED_MISSING",
                     is_provisional=False,
                     rule_explanation=RuleExplanation(
                         rule_id="MISSING_REFERENCE_INFORMATION",

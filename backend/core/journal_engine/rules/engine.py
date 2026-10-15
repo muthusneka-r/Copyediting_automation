@@ -3,7 +3,7 @@ import re
 import uuid
 import os
 import logging
-from typing import List, Dict, Any, Callable, Optional, Tuple
+from typing import List, Dict, Any, Callable, Optional, Tuple, Set
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -244,7 +244,7 @@ class RuleEngine:
 
     def process_paragraph(
         self, para: Paragraph, para_index: int = -1, dry_run: bool = False,
-        skip_rules: set = None
+        skip_rules: Optional[Set[str]] = None
     ) -> List[RuleResult]:
         # Skip truly empty paragraphs
         if not para.text.strip():
@@ -312,19 +312,32 @@ class RuleEngine:
         return results
 
     def validate_document(
-        self, dom: DocumentDOM, dry_run: bool = False, target_language: str = "uk"
+        self, dom: DocumentDOM, dry_run: bool = False, target_language: str = "uk",
+        skip_rules: Optional[Set[str]] = None
     ) -> List[RuleResult]:
         """
         Iterate all paragraphs. Uses state-machine logic to detect
         abstract/keyword *content* paragraphs that follow their heading tags.
         """
         all_results = []
+        active_skip_rules = set(skip_rules or set())
 
         # State flags for section detection
         next_is_abstract  = False
         next_is_keywords  = False
         abstract_para_idx = -1   # index of the content paragraph, not the heading
         keywords_para_idx = -1
+
+        # Reference section detection to suppress narrative rules within bibliography
+        ref_heading_idx = -1
+        for i, p in enumerate(dom.raw_paragraphs):
+            p_strip = p.text.strip().lower()
+            if p_strip in ["references", "bibliography", "references and notes", "<ref>references"]:
+                ref_heading_idx = i
+                break
+            if getattr(p, "is_heading", False) and "reference" in p_strip:
+                ref_heading_idx = i
+                break
 
         for idx, para in enumerate(dom.raw_paragraphs):
             text_strip = para.text.strip()
@@ -351,7 +364,46 @@ class RuleEngine:
                 inline = re.sub(r'^<Abs>', '', text_strip, flags=re.IGNORECASE).strip()
                 if inline and inline.lower() not in ('abstract',):
                     # Content is inline — check it now
-                    word_count = len(inline.split())
+                    if "STRUCT_ABSTRACT_LENGTH" not in active_skip_rules:
+                        word_count = len(inline.split())
+                        abs_min = self.config_meta.get("abstract_min_words", 150)
+                        abs_max = self.config_meta.get("abstract_max_words", 250)
+                        if word_count > 0 and (word_count < abs_min or word_count > abs_max):
+                            all_results.append(RuleResult(
+                                rule_id="STRUCT_ABSTRACT_LENGTH",
+                                status="Fail",
+                                message=f"Abstract has {word_count} words (expected {abs_min}–{abs_max}).",
+                                original=para.text,
+                                corrected="",
+                                fix_id=str(uuid.uuid4()),
+                                para_index=idx,
+                                category="Structure",
+                                severity="Warning",
+                                char_start=0,
+                                char_end=len(para.text)
+                            ))
+                    next_is_abstract = False  # Already handled
+
+            elif is_kw_heading:
+                next_is_keywords  = True
+                next_is_abstract  = False
+                # Extract any inline keyword content after the tag/label.
+                # Strip the opening tag, then strip the heading label word
+                # (with or without colon, e.g. "Keywords:" or just "Keywords")
+                inline = re.sub(r'^<KW>', '', text_strip, flags=re.IGNORECASE).strip()
+                inline = re.sub(r'^keywords?\s*:?\s*', '', inline, flags=re.IGNORECASE).strip()
+                # Strip closing tag if present
+                inline = re.sub(r'</KW>\s*$', '', inline, flags=re.IGNORECASE).strip()
+                # Only treat as inline keyword list if something meaningful remains
+                # (i.e. it's not just the label word "Keywords" by itself)
+                if inline:
+                    self._check_keywords(inline, para, idx, all_results, skip_rules=active_skip_rules)
+                    next_is_keywords = False
+
+            elif next_is_abstract and text_strip:
+                # This non-empty paragraph is the abstract body
+                if "STRUCT_ABSTRACT_LENGTH" not in active_skip_rules:
+                    word_count = len(text_strip.split())
                     abs_min = self.config_meta.get("abstract_min_words", 150)
                     abs_max = self.config_meta.get("abstract_max_words", 250)
                     if word_count > 0 and (word_count < abs_min or word_count > abs_max):
@@ -368,63 +420,38 @@ class RuleEngine:
                             char_start=0,
                             char_end=len(para.text)
                         ))
-                    next_is_abstract = False  # Already handled
-
-            elif is_kw_heading:
-                next_is_keywords  = True
-                next_is_abstract  = False
-                # Extract any inline keyword content after the tag/label.
-                # Strip the opening tag, then strip the heading label word
-                # (with or without colon, e.g. "Keywords:" or just "Keywords")
-                inline = re.sub(r'^<KW>', '', text_strip, flags=re.IGNORECASE).strip()
-                inline = re.sub(r'^keywords?\s*:?\s*', '', inline, flags=re.IGNORECASE).strip()
-                # Strip closing tag if present
-                inline = re.sub(r'</KW>\s*$', '', inline, flags=re.IGNORECASE).strip()
-                # Only treat as inline keyword list if something meaningful remains
-                # (i.e. it's not just the label word "Keywords" by itself)
-                if inline:
-                    self._check_keywords(inline, para, idx, all_results)
-                    next_is_keywords = False
-
-            elif next_is_abstract and text_strip:
-                # This non-empty paragraph is the abstract body
-                word_count = len(text_strip.split())
-                abs_min = self.config_meta.get("abstract_min_words", 150)
-                abs_max = self.config_meta.get("abstract_max_words", 250)
-                if word_count > 0 and (word_count < abs_min or word_count > abs_max):
-                    all_results.append(RuleResult(
-                        rule_id="STRUCT_ABSTRACT_LENGTH",
-                        status="Fail",
-                        message=f"Abstract has {word_count} words (expected {abs_min}–{abs_max}).",
-                        original=para.text,
-                        corrected="",
-                        fix_id=str(uuid.uuid4()),
-                        para_index=idx,
-                        category="Structure",
-                        severity="Warning",
-                        char_start=0,
-                        char_end=len(para.text)
-                    ))
                 next_is_abstract = False
 
             elif next_is_keywords and text_strip:
                 # This non-empty paragraph is the keywords body.
                 # Strip any closing </KW> tag the author may have included.
                 kw_content = re.sub(r'</KW>\s*$', '', text_strip, flags=re.IGNORECASE).strip()
-                self._check_keywords(kw_content, para, idx, all_results)
+                self._check_keywords(kw_content, para, idx, all_results, skip_rules=active_skip_rules)
                 next_is_keywords = False
 
             # ── Run per-paragraph rules (skip SPELLING_UK for US mode) ──
+            para_skips = set(active_skip_rules)
+            if target_language == "us":
+                para_skips.add("SPELLING_UK")
+            # Suppress number spelling rules within reference entries
+            is_ref_para = (
+                getattr(para, "is_reference", False) or
+                (ref_heading_idx != -1 and idx > ref_heading_idx) or
+                getattr(para, "style_name", "").lower() in ["reference", "bibliography"]
+            )
+            if is_ref_para:
+                para_skips.update(["JSD_NUMBER_SPELLING_1_9", "NUMBER_SPELLING_1_9"])
             results = self.process_paragraph(
                 para, para_index=idx, dry_run=dry_run,
-                skip_rules={"SPELLING_UK"} if target_language == "us" else set()
+                skip_rules=para_skips
             )
             all_results.extend(results)
 
         return all_results
 
     def _check_keywords(
-        self, kw_text: str, para: "Paragraph", idx: int, results: List[RuleResult]
+        self, kw_text: str, para: "Paragraph", idx: int, results: List[RuleResult],
+        skip_rules: Optional[Set[str]] = None
     ) -> None:
         """Validate keyword list and append results."""
         # Strip closing tag and whitespace before processing
@@ -447,7 +474,7 @@ class RuleEngine:
                 char_end=len(para.text)
             ))
 
-        if len(kw_list) < 4 or len(kw_list) > 8:
+        if "STRUCT_KW_COUNT" not in (skip_rules or set()) and (len(kw_list) < 4 or len(kw_list) > 8):
             results.append(RuleResult(
                 rule_id="STRUCT_KW_COUNT",
                 status="Fail",

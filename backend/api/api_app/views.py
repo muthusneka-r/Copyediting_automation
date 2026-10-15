@@ -50,6 +50,7 @@ from journal_engine.queries import QueryGenerator
 from journal_engine.language import LanguageEngine
 from journal_engine.audit_logger import AuditLogger
 from journal_engine.dom import DocumentDOM, Paragraph, Run
+from journal_engine.tracking.tracker import AnalysisTracker, compute_document_fingerprint
 
 # ── Refactored core framework imports ──────────────────────────────────────────
 import journal_engine.checkers
@@ -121,7 +122,6 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
     # Compute document fingerprint and register for persistent analysis tracking
     doc_id = None
     try:
-        from journal_engine.tracking.tracker import AnalysisTracker, compute_document_fingerprint
         with open(tmp_path, "rb") as f:
             doc_fingerprint = compute_document_fingerprint(f.read())
         doc_id = doc_fingerprint
@@ -279,18 +279,31 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
         "Accessibility": "♿",
         "References": "📚",
     }
-    # Track already-seen (rule_id, original) pairs so Orchestrator-sourced issues
-    # do not duplicate what is already in all_results (RuleEngine + LanguageEngine).
-    _seen_issue_keys: set = {
-        (r.rule_id, r.original) for r in all_results
-    }
+    # Track already-seen findings using canonical rule IDs and locations so
+    # Orchestrator-sourced issues do not duplicate RuleEngine or LanguageEngine findings.
+    from journal_engine.core.orchestrator import CANONICAL_RULE_MAP
+
+    _seen_issue_keys: set = set()
+    for r in all_results:
+        norm_r = CANONICAL_RULE_MAP.get(r.rule_id, r.rule_id)
+        if norm_r.startswith("JSD_"):
+            norm_r = CANONICAL_RULE_MAP.get(norm_r[4:], norm_r[4:])
+        _seen_issue_keys.add((r.para_index, norm_r, (r.original or "").strip()))
+
     for iss in all_issues:
-        _seen_issue_keys.add((iss["rule"], ""))
-        if iss["rule"].startswith("META_"):
-            _seen_issue_keys.add(("MISSING_" + iss["rule"][5:], ""))
+        r_id = iss.get("rule", "")
+        norm_r = CANONICAL_RULE_MAP.get(r_id, r_id)
+        _seen_issue_keys.add((-1, norm_r, ""))
+        if norm_r.startswith("META_"):
+            _seen_issue_keys.add((-1, "MISSING_" + norm_r[5:], ""))
 
     for wi in workflow_issues:
-        _key = (wi.rule_id, wi.original)
+        norm_r = CANONICAL_RULE_MAP.get(wi.rule_id, wi.rule_id)
+        if norm_r.startswith("JSD_"):
+            norm_r = CANONICAL_RULE_MAP.get(norm_r[4:], norm_r[4:])
+        is_doc_lvl = (wi.para_index < 0) or getattr(wi, "is_document_level", False)
+        p_idx = -1 if is_doc_lvl else wi.para_index
+        _key = (p_idx, norm_r, (wi.original or "").strip())
         if _key in _seen_issue_keys:
             continue
         _seen_issue_keys.add(_key)
@@ -346,6 +359,29 @@ def _serialize_results(all_results) -> list:
     ]
 
 
+def _resolve_profile_config(name: str | None = None) -> str:
+    alias_map = {
+        "jsd": "jsd.json",
+        "journal_of_surgical_dermatology": "jsd.json",
+        "journal of surgical dermatology": "jsd.json",
+        "journal of surgical dermatology (jsd)": "jsd.json",
+        "journal of education for sustainable development": "sage_india.json",
+        "journal of sustainable development": "sage_india.json",
+        "jesd": "sage_india.json",
+        "sage_india": "sage_india.json",
+        "sage india": "sage_india.json",
+        "si": "sage_india.json",
+        "unisc": "unisc_risepoint.json",
+        "unisc_risepoint": "unisc_risepoint.json",
+    }
+    clean = (name or "").strip().lower()
+    if clean in alias_map:
+        return alias_map[clean]
+    if clean and not clean.endswith(".json"):
+        return f"{clean}.json"
+    return clean or "sage_india.json"
+
+
 # ── Views ──────────────────────────────────────────────────────────────────────
 
 @api_view(["GET"])
@@ -373,12 +409,14 @@ def analyze_docx(request):
     try:
         tmp_path = _save_upload_to_tmp(data["file"])
 
+        config_name = _resolve_profile_config(data.get("profile") or data.get("config"))
+
         (dom, parser, lang_engine, rule_engine,
          all_results, all_issues, queries,
          consistency_report, doc_stats, compliance_score, workflow_issues) = _run_full_pipeline(
             tmp_path,
             data["target_language"],
-            data["config"],
+            config_name,
             gemini_key,
         )
 
@@ -432,11 +470,13 @@ def download_docx(request):
 
         tmp_path = _save_upload_to_tmp(data["file"])
 
+        config_name = _resolve_profile_config(data.get("profile") or data.get("config"))
+
         (dom, parser, lang_engine, rule_engine,
          all_results, _, _, _, _, compliance_score, workflow_issues) = _run_full_pipeline(
             tmp_path,
             data["target_language"],
-            data["config"],
+            config_name,
             gemini_key,
         )
 
@@ -450,7 +490,7 @@ def download_docx(request):
         rule_engine.apply_confirmed_fixes(dom, all_results)
 
         # Apply structural/editorial transformations (casing, JSD tags, block quotes)
-        profile_data = ProfileDB.load_profile(data["config"])
+        profile_data = ProfileDB.load_profile(config_name)
         DocumentTransformer.apply_editorial_transformations(
             dom,
             workflow_issues,
@@ -512,20 +552,27 @@ def analyze_text(request):
             lang = _resolve_language(profile_lang)
         else:
             lang = _resolve_language(data["target_language"])
-        gemini_key = data.get("gemini_api_key", "") or settings.GEMINI_API_KEY
+        gemini_key = str(data.get("gemini_api_key", "") or getattr(settings, "GEMINI_API_KEY", "") or "")
         
         session_id = (data.get("session_id") or "").strip()
-        batch_id = data.get("batch_id") or ""
-        page_number = data.get("page_number", 1)
+        batch_index = data.get("batch_index")
+        total_batches = data.get("total_batches")
+        is_batch = data.get("is_batch", False) or (total_batches is not None and total_batches > 1) or bool(data.get("batch_id") and data.get("batch_id") != "single")
+        batch_id = data.get("batch_id") or (f"batch_{batch_index}" if batch_index is not None else "")
+
+        if is_batch and batch_index is not None and "page_number" not in request.data:
+            page_number = batch_index + 1
+        else:
+            page_number = data.get("page_number", 1)
+
         page_start = data.get("page_start") or page_number
         page_end = data.get("page_end") or page_start
-        total_pages_expected = data.get("total_pages_expected")
+        total_pages_expected = data.get("total_pages_expected") or (total_batches if is_batch else None)
         empty_pages = data.get("empty_pages", [])
 
         # Track persistent analysis for plain text / selected text
         doc_id = None
         try:
-            from journal_engine.tracking.tracker import AnalysisTracker, compute_document_fingerprint
             if session_id:
                 doc_id = session_id
                 AnalysisTracker.get_or_create_session(
@@ -554,19 +601,31 @@ def analyze_text(request):
         )
         rule_engine = RuleEngine(config_path)
 
+        global_indices = data.get("global_indices")
+        if global_indices is None and isinstance(request.data, dict):
+            global_indices = request.data.get("global_indices")
+
         paragraphs = re.split(r"\r\n|\r|\n", data["text"])
         dom = DocumentDOM()
 
         for i, p_text in enumerate(paragraphs):
             run = Run(text=p_text)
+            g_idx = global_indices[i] if (global_indices and i < len(global_indices)) else i
             dom.raw_paragraphs.append(Paragraph(
-                id=f"p_{i}",
+                id=f"p_{g_idx}",
                 text=p_text,
                 runs=[run],
                 source="body",
-                docx_para_index=i,
+                docx_para_index=g_idx,
                 style_name="Normal",
             ))
+
+        is_selection = data.get("is_selection", False) or (data.get("analysis_scope") in ("selection", "partial"))
+        is_batch = data.get("is_batch", False) or (data.get("total_batches") is not None and data.get("total_batches") > 1) or bool(batch_id and batch_id != "single")
+        dom.is_selection = is_selection
+        dom.analysis_scope = "selection" if is_selection else "full_document"
+        full_text = (data.get("full_text") or "").strip()
+        doc_metadata_rules = {"MISSING_AFFILIATION", "MISSING_ABSTRACT", "MISSING_KEYWORDS"}
 
         if session_id:
             try:
@@ -578,7 +637,10 @@ def analyze_text(request):
                     batch_id=batch_id,
                     empty_pages=empty_pages,
                     config_name=config_name,
-                    target_language=lang
+                    target_language=lang,
+                    is_selection=is_selection,
+                    gemini_handler=lang_engine.llm_handler,
+                    global_indices=global_indices,
                 )
             except Exception as e:
                 logger.debug("Failed in record_batch: %s", e)
@@ -590,10 +652,6 @@ def analyze_text(request):
         # Populate Metadata
         meta_val = MetadataValidator()
         dom.front_matter, _ = meta_val.validate(dom.front_matter)
-
-        is_selection = data.get("is_selection", False)
-        full_text = (data.get("full_text") or "").strip()
-        doc_metadata_rules = {"MISSING_AFFILIATION", "MISSING_ABSTRACT", "MISSING_KEYWORDS"}
 
         doc_dom = None
         if is_selection and full_text:
@@ -611,8 +669,32 @@ def analyze_text(request):
             doc_dom = classifier.classify(doc_dom)
             meta_val.validate(doc_dom.front_matter)
 
+        # Prepare orchestrator checkers and rule skips so RuleEngine does not
+        # execute duplicate checks that are handled by dedicated checkers.
+        orch_profile_text = {**profile_data}
+        checkers_to_skip = {"copy_editing"}
+        if is_selection or is_batch:
+            checkers_to_skip.add("front_matter")
+        if is_batch:
+            checkers_to_skip.add("references")
+        active_checkers = orch_profile_text.get("checkers", ["front_matter", "headings", "tables_figures", "copy_editing"])
+        orch_profile_text["checkers"] = [
+            c for c in active_checkers if c not in checkers_to_skip
+        ]
+
+        rule_skips = set()
+        if "style_conventions" in orch_profile_text["checkers"]:
+            rule_skips.update({
+                "JSD_NUMBER_SPELLING_1_9", "NUMBER_SPELLING_1_9",
+                "JSD_SINGLE_QUOTES", "SINGLE_QUOTES",
+                "JSD_CENTURY_SPELLING", "CENTURY_SPELLING",
+                "JSD_BLOCK_QUOTE_WARNING", "BLOCK_QUOTE_THRESHOLD"
+            })
+        if "front_matter" in orch_profile_text["checkers"]:
+            rule_skips.update({"STRUCT_ABSTRACT_LENGTH", "STRUCT_KW_COUNT"})
+
         _, lang_results, _ = lang_engine.process_document(dom, dry_run=True)
-        rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang)
+        rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang, skip_rules=rule_skips)
         all_results = rule_results + lang_results
         all_results = deduplicate_issues(all_results)
 
@@ -620,6 +702,16 @@ def analyze_text(request):
         for r in all_results:
             if r.status != "Pass":
                 is_doc_lvl = getattr(r, "is_document_level", False) or (r.para_index < 0)
+                val_outcome = getattr(r, "validation_outcome", "none")
+                is_prov = getattr(r, "is_provisional", False)
+                classification = getattr(r, "classification", "") or (val_outcome.upper() if val_outcome != "none" else "NONE")
+                p_idx = -1 if is_doc_lvl else r.para_index
+                g_idx = p_idx
+                if p_idx >= 0 and global_indices and p_idx < len(global_indices):
+                    g_idx = global_indices[p_idx]
+                elif hasattr(r, "global_para_index") and getattr(r, "global_para_index") is not None:
+                    g_idx = getattr(r, "global_para_index")
+
                 output.append({
                     "rule_id":    r.rule_id,
                     "category":   r.category or "General",
@@ -629,27 +721,21 @@ def analyze_text(request):
                     "corrected":  r.corrected,
                     "status":     r.status,
                     "fix_id":     r.fix_id,
-                    "para_index": -1 if is_doc_lvl else r.para_index,
+                    "para_index": p_idx,
+                    "global_para_index": g_idx,
                     "is_document_level": is_doc_lvl,
                     "char_start": getattr(r, "char_start", -1),
                     "char_end":   getattr(r, "char_end", -1),
                     "nav_context": getattr(r, "nav_context", ""),
                     "nav_offset":  getattr(r, "nav_offset", -1),
+                    "validation_outcome": val_outcome,
+                    "is_provisional": is_prov,
+                    "classification": classification,
                 })
                 
         # Run EditorialOrchestrator to get Author Queries and Checker Issues.
         # Exclude copy_editing from the orchestrator: RuleEngine results are already
         # in all_results above and CopyEditingChecker would duplicate them.
-        # If is_selection is True, exclude front_matter from selection analysis:
-        # metadata checks must evaluate against the entire document (doc_dom), never a paragraph snippet.
-        orch_profile_text = {**profile_data}
-        checkers_to_skip = {"copy_editing"}
-        if is_selection:
-            checkers_to_skip.add("front_matter")
-        active_checkers = orch_profile_text.get("checkers", ["front_matter", "headings", "tables_figures", "copy_editing"])
-        orch_profile_text["checkers"] = [
-            c for c in active_checkers if c not in checkers_to_skip
-        ]
         orchestrator = EditorialOrchestrator(orch_profile_text)
         workflow_issues, workflow_queries, _, _ = orchestrator.run_pipeline(dom)
 
@@ -669,16 +755,33 @@ def analyze_text(request):
             except Exception as e:
                 logger.debug("Failed checking doc_dom metadata: %s", e)
 
-        # Dedup: track (rule_id, original) keys already present in output
+        # Dedup: track canonical (rule, para_index, original) keys already present in output
         # so orchestrator issues don't repeat what RuleEngine+LanguageEngine already reported.
-        _seen_output_keys: set = {
-            (item["rule_id"], item.get("original", "")) for item in output
-        }
+        from journal_engine.core.orchestrator import CANONICAL_RULE_MAP
+
+        def _get_issue_dedup_key(rule_id: str, p_idx: int, orig: str, is_doc: bool):
+            norm_r = CANONICAL_RULE_MAP.get(rule_id, rule_id)
+            if norm_r.startswith("JSD_"):
+                norm_r = CANONICAL_RULE_MAP.get(norm_r[4:], norm_r[4:])
+            clean_orig = (orig or "").strip()
+            if is_doc or p_idx < 0:
+                return ("DOC", norm_r, clean_orig)
+            return (p_idx, norm_r, clean_orig)
+
+        _seen_output_keys: set = set()
+        for item in output:
+            is_dl = item.get("is_document_level", False) or (item.get("para_index", 0) < 0)
+            _seen_output_keys.add(
+                _get_issue_dedup_key(item["rule_id"], item.get("para_index", -1), item.get("original", ""), is_dl)
+            )
+
         seen_doc_rules = set()
 
         for wi in workflow_issues:
             if wi.status == "Pass":
                 continue
+            is_doc_level = (wi.para_index < 0) or getattr(wi, "is_document_level", False) or (wi.rule_id in doc_metadata_rules)
+
             # If is_selection and no full_text, skip document-level metadata issues to prevent false positives
             if is_selection and not full_text and wi.rule_id in doc_metadata_rules:
                 continue
@@ -688,12 +791,18 @@ def analyze_text(request):
                     continue
                 seen_doc_rules.add(wi.rule_id)
 
-            _key = (wi.rule_id, wi.original)
+            _key = _get_issue_dedup_key(wi.rule_id, wi.para_index, wi.original or "", is_doc_level)
             if _key in _seen_output_keys:
                 continue
             _seen_output_keys.add(_key)
 
-            is_doc_level = (wi.para_index < 0) or getattr(wi, "is_document_level", False) or (wi.rule_id in doc_metadata_rules)
+            p_idx = -1 if is_doc_level else wi.para_index
+            g_idx = p_idx
+            if p_idx >= 0 and global_indices and p_idx < len(global_indices):
+                g_idx = global_indices[p_idx]
+            elif hasattr(wi, "global_para_index") and getattr(wi, "global_para_index") is not None:
+                g_idx = getattr(wi, "global_para_index")
+
             output.append({
                 "rule_id": wi.rule_id,
                 "category": wi.category,
@@ -703,13 +812,14 @@ def analyze_text(request):
                 "corrected": wi.corrected,
                 "status": wi.status,
                 "fix_id": wi.issue_id,
-                "para_index": -1 if is_doc_level else wi.para_index,
+                "para_index": p_idx,
+                "global_para_index": g_idx,
                 "is_document_level": is_doc_level,
                 "char_start": getattr(wi, "char_start", -1),
                 "char_end":   getattr(wi, "char_end", -1),
                 "validation_outcome": getattr(wi, "validation_outcome", "none"),
                 "is_provisional": getattr(wi, "is_provisional", False),
-                "classification": getattr(wi, "validation_outcome", "none").upper() if getattr(wi, "validation_outcome", "none") != "none" else "NONE",
+                "classification": getattr(wi, "classification", "") or (getattr(wi, "validation_outcome", "none").upper() if getattr(wi, "validation_outcome", "none") != "none" else "NONE"),
             })
 
         # Also convert Author Queries into distinct issues for the Word Add-in
@@ -723,6 +833,13 @@ def analyze_text(request):
                 continue
             seen_query_keys.add(q_key)
 
+            p_idx = -1 if is_doc_level else wq.para_index
+            g_idx = p_idx
+            if p_idx >= 0 and global_indices and p_idx < len(global_indices):
+                g_idx = global_indices[p_idx]
+            elif hasattr(wq, "global_para_index") and getattr(wq, "global_para_index") is not None:
+                g_idx = getattr(wq, "global_para_index")
+
             output.append({
                 "rule_id": "AUTHOR_QUERY",
                 "category": wq.category,
@@ -732,13 +849,14 @@ def analyze_text(request):
                 "corrected": "",
                 "status": "Unresolved",
                 "fix_id": wq.query_id,
-                "para_index": -1 if is_doc_level else wq.para_index,
+                "para_index": p_idx,
+                "global_para_index": g_idx,
                 "is_document_level": is_doc_level,
                 "char_start": getattr(wq, "char_start", -1),
                 "char_end":   getattr(wq, "char_end", -1),
             })
 
-        # Attach accurate page locations and provisional flags to output
+        # Attach accurate page locations, scope, and provisional flags to output
         p_count = max(1, len(dom.raw_paragraphs))
         span = max(1, page_end - page_start + 1)
         for item in output:
@@ -748,15 +866,31 @@ def analyze_text(request):
             else:
                 item["page_number"] = page_start
 
-            if session_id:
+            item["analysis_scope"] = "selection" if is_selection else "full_document"
+            item["doc_validation_status"] = "pending" if is_selection else "validated"
+
+            if is_selection:
+                # In selection/partial analysis, unmatched citations must remain provisional
+                # and marked as pending_document_validation with Info severity.
+                if item.get("rule_id") in ("MISSING_REFERENCE_INFORMATION", "CE_REFERENCE_INTEGRITY_001"):
+                    if item.get("classification") in ("PROVISIONAL", "PENDING_DOCUMENT_VALIDATION", "NONE", "") or item.get("validation_outcome") in ("provisional", "pending_document_validation", "none"):
+                        item["is_provisional"] = True
+                        item["validation_outcome"] = "pending_document_validation"
+                        item["status"] = "Pending Validation"
+                        item["classification"] = "PENDING_DOCUMENT_VALIDATION"
+                        item["severity"] = "Info"
+                        item["message"] = f"Citation '{item.get('original', '')}' detected. Reference matching requires full-document analysis."
+            elif session_id:
                 if item.get("rule_id") == "MISSING_REFERENCE_INFORMATION":
                     item["is_provisional"] = True
                     item["validation_outcome"] = "provisional"
+                    item["status"] = "Pending Validation"
                     item["classification"] = "PROVISIONAL"
                 elif item.get("rule_id") == "CE_REFERENCE_INTEGRITY_001":
                     if item.get("validation_outcome") in [None, "none"]:
                         item["validation_outcome"] = "provisional"
                         item["is_provisional"] = True
+                        item["status"] = "Pending Validation"
                     item.setdefault("classification", item.get("validation_outcome", "provisional").upper())
                 else:
                     item.setdefault("is_provisional", False)
@@ -764,6 +898,139 @@ def analyze_text(request):
             else:
                 item.setdefault("is_provisional", False)
                 item.setdefault("validation_outcome", "none")
+
+        # If a session exists, reconcile output with the session's citation validation state
+        if session_id:
+            try:
+                from api_app.models import AnalysisRecord
+                sess_recs = AnalysisRecord.objects.filter(
+                    document__document_id=session_id,
+                    condition_id="REF_CITATION_EXTRACT",
+                    status="completed"
+                )
+                matched_cits = set()
+                matched_keys = set()
+                needs_review_cits = {}
+                for sr in sess_recs:
+                    raw_text = (sr.result.get("raw") or "").strip()
+                    p_idx = sr.result.get("global_para_index", sr.result.get("para_index", 0))
+                    c_start = sr.result.get("char_start", 0)
+                    key = (p_idx, raw_text, c_start)
+                    if sr.validation_outcome == "matched":
+                        matched_cits.add(raw_text)
+                        matched_keys.add(key)
+                    elif sr.validation_outcome in ("needs_review", "ambiguous"):
+                        needs_review_cits[key] = sr.result.get("review_reason") or "Candidate reference match requires confirmation"
+                        needs_review_cits[raw_text] = needs_review_cits[key]
+
+                citation_rule_ids = {
+                    "MISSING_REFERENCE_INFORMATION",
+                    "CE_REFERENCE_INTEGRITY_001",
+                    "JSD_REF_AUTHOR_DATE_APA7",
+                    "REF_AUTHOR_DATE_APA7"
+                }
+
+                filtered_output = []
+                present_keys = set()
+                for it in output:
+                    if it.get("rule_id") in citation_rule_ids:
+                        it_orig = (it.get("original") or "").strip()
+                        it_p_idx = it.get("global_para_index", it.get("para_index", 0))
+                        it_start = it.get("char_start", 0)
+                        it_key = (it_p_idx, it_orig, it_start)
+                        if it_key in matched_keys or it_orig in matched_cits:
+                            # Already matched in the document session: omit missing error card
+                            continue
+                        elif it_key in needs_review_cits or it_orig in needs_review_cits:
+                            it["classification"] = "NEEDS_REVIEW"
+                            it["validation_outcome"] = "needs_review"
+                            it["status"] = "Needs Review"
+                            it["severity"] = "Warning"
+                            it["is_provisional"] = False
+                            reason = needs_review_cits.get(it_key) or needs_review_cits.get(it_orig)
+                            it["message"] = f"Citation '{it_orig}' requires review: {reason}."
+                        present_keys.add(it_key)
+                        present_keys.add((it_p_idx, it_orig))
+                    filtered_output.append(it)
+                output = filtered_output
+
+                # If is_selection or is_batch: ensure active unresolved session citations and resolved citations are reported
+                if (is_selection or is_batch) and ("references" in profile_data.get("checkers", [])):
+                    g_idx_set = set(global_indices) if global_indices else None
+                    for sr in sess_recs:
+                        c_res = sr.result or {}
+                        c_raw = (c_res.get("raw") or "").strip()
+                        c_p_idx = c_res.get("global_para_index", c_res.get("para_index", 0))
+                        c_start = c_res.get("char_start", 0)
+
+                        if sr.validation_outcome == "matched":
+                            # Report automatically resolved citation when matching reference exists
+                            if (c_p_idx, c_raw, c_start) not in present_keys and (c_p_idx, c_raw) not in present_keys:
+                                output.append({
+                                    "rule_id": "REF_CITATION_RESOLVED",
+                                    "category": "References",
+                                    "severity": "Info",
+                                    "message": f"Citation '{c_raw}' verified against reference list.",
+                                    "original": c_raw,
+                                    "corrected": c_res.get("corrected"),
+                                    "status": "Resolved",
+                                    "validation_outcome": "matched",
+                                    "is_provisional": False,
+                                    "classification": "MATCHED",
+                                    "resolved_by": "reference_matched",
+                                    "fix_id": sr.paragraph_id,
+                                    "para_index": c_p_idx,
+                                    "global_para_index": c_p_idx,
+                                    "is_document_level": False,
+                                    "char_start": c_start,
+                                    "char_end": c_res.get("char_end", -1),
+                                    "page_number": sr.page_number or 1,
+                                    "analysis_scope": "selection" if is_selection else "batch",
+                                    "doc_validation_status": "validated",
+                                })
+                                present_keys.add((c_p_idx, c_raw, c_start))
+                            continue
+
+                        if sr.validation_outcome in ("pending_document_validation", "needs_review", "ambiguous", "provisional", "unresolved"):
+                            if is_batch and g_idx_set is not None and c_p_idx not in g_idx_set:
+                                continue
+                            if (c_p_idx, c_raw, c_start) in present_keys or (c_p_idx, c_raw) in present_keys:
+                                continue
+                            
+                            outcome = sr.validation_outcome
+                            is_prov = outcome in ("pending_document_validation", "provisional", "unresolved")
+                            severity = "Info" if is_prov else "Warning"
+                            msg = (
+                                f"Citation '{c_raw}' detected. Reference matching requires full-document analysis."
+                                if is_prov else
+                                f"Citation '{c_raw}' requires review: {c_res.get('review_reason', 'Candidate reference match requires confirmation')}."
+                            )
+                            classification = c_res.get("classification") or ("PROVISIONAL" if is_prov else outcome.upper())
+                            status_label = "Pending Validation" if is_prov else ("Needs Review" if outcome in ("needs_review", "ambiguous") else "Unresolved")
+                            output.append({
+                                "rule_id": "JSD_REF_AUTHOR_DATE_APA7" if ("jsd" in config_name.lower()) else "MISSING_REFERENCE_INFORMATION",
+                                "category": "References",
+                                "severity": severity,
+                                "message": msg,
+                                "original": c_raw,
+                                "corrected": c_res.get("corrected"),
+                                "status": status_label,
+                                "fix_id": sr.paragraph_id,
+                                "para_index": c_p_idx,
+                                "global_para_index": c_p_idx,
+                                "is_document_level": False,
+                                "char_start": c_start,
+                                "char_end": c_res.get("char_end", -1),
+                                "validation_outcome": outcome,
+                                "is_provisional": is_prov,
+                                "classification": classification,
+                                "page_number": sr.page_number or 1,
+                                "analysis_scope": "selection" if is_selection else "batch",
+                                "doc_validation_status": "pending",
+                            })
+                            present_keys.add((c_p_idx, c_raw, c_start))
+            except Exception as e:
+                logger.debug("Failed reconciling session citations in output: %s", e)
 
         return Response(output)
 
@@ -793,10 +1060,19 @@ def finalize_document(request):
 
     try:
         from journal_engine.tracking.tracker import AnalysisTracker
+        gemini_key = str(request.data.get("gemini_api_key", "") or getattr(settings, "GEMINI_API_KEY", "") or "")
+        gemini_handler = None
+        if gemini_key:
+            from journal_engine.language.handlers import GeminiLLMHandler
+            from journal_engine.core.rules_db import ProfileDB
+            p_data = ProfileDB.load_profile(config)
+            f_lang = _resolve_language(p_data.get("language_variant") or "uk")
+            gemini_handler = GeminiLLMHandler(target_language=f_lang, api_key=gemini_key, document_id=session_id)
         result = AnalysisTracker.finalize_session(
             session_id=session_id,
             expected_total_pages=expected_total,
-            config_name=config
+            config_name=config,
+            gemini_handler=gemini_handler
         )
         return Response(result)
     except Exception as exc:

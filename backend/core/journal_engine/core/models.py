@@ -31,6 +31,7 @@ class Issue(BaseModel):
     page_number: Optional[int] = None
     validation_outcome: str = "none"  # "none", "provisional", "matched", "confirmed_missing", "unresolved"
     is_provisional: bool = False
+    classification: Optional[str] = "NONE"
 
 
 class AuthorQuery(BaseModel):

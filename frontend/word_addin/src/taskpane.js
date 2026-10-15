@@ -11,9 +11,61 @@ let API_BASE = 'http://127.0.0.1:8000';  // overridden by config.json on init
 let dismissedDocRules = new Set();
 let dismissedIssueIds = new Set();
 
+// Explicit Analysis Scope and Document Validation Status Tracking
+let currentAnalysisScope   = 'none'; // 'none' | 'selection' | 'full_document'
+let docValidationStatus    = 'none'; // 'none' | 'pending' | 'validated' | 'stale'
+let lastValidatedDocLength = 0;
+let lastValidatedDocHash   = '';
+
+let currentSessionId      = '';
+
+function getOrCreateSessionId() {
+    if (!currentSessionId) {
+        currentSessionId = 'sess_' + Date.now() + '_' + Math.random().toString(36).substr(2, 8);
+    }
+    return currentSessionId;
+}
+
+function isPendingValidationIssue(issue) {
+    if (!issue) return false;
+    return !!(
+        issue.is_provisional ||
+        issue.validation_outcome === 'pending_document_validation' ||
+        issue.classification === 'PENDING_DOCUMENT_VALIDATION'
+    );
+}
+
+function isNeedsReviewIssue(issue) {
+    if (!issue) return false;
+    return !!(
+        issue.classification === 'NEEDS_REVIEW' ||
+        issue.validation_outcome === 'needs_review' ||
+        issue.classification === 'AMBIGUOUS' ||
+        issue.validation_outcome === 'ambiguous'
+    );
+}
+
+function computeDocFingerprint(txt) {
+    if (!txt) return '';
+    var hash = 0;
+    for (var i = 0; i < txt.length; i++) {
+        var char = txt.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash |= 0;
+    }
+    return String(hash);
+}
+
 function getIssueUid(issue) {
     if (!issue) return '';
     return (issue.rule_id || '') + '::' + (issue.para_index !== undefined ? issue.para_index : -1) + '::' + (issue.original || '') + '::' + (issue.message || '');
+}
+
+function getIssueDedupKey(issue) {
+    if (!issue) return '';
+    var gIdx = issue.global_para_index !== undefined ? issue.global_para_index : (issue.para_index !== undefined ? issue.para_index : -1);
+    var start = (issue.char_start !== undefined && issue.char_start >= 0) ? issue.char_start : 0;
+    return (issue.rule_id || '') + '::' + gIdx + '::' + (issue.original || '') + '::' + start;
 }
 
 function normalizeText(txt) {
@@ -23,6 +75,559 @@ function normalizeText(txt) {
 function escapeRegExp(string) {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+// ── Category & Status Classification ──────────────────────
+var selectedCategory = 'all'; // 'all' | 'spelling' | 'grammar' | 'punctuation' | 'style' | 'formatting' | 'references' | 'other'
+var selectedStatus   = 'active'; // 'active' | 'pending_validation' | 'needs_review' | 'resolved' | 'dismissed' | 'all'
+var searchKeyword    = '';
+
+try {
+    var _savedCat = localStorage.getItem('selected_category_filter');
+    if (_savedCat) selectedCategory = _savedCat;
+    var _savedStat = localStorage.getItem('selected_status_filter');
+    if (_savedStat) selectedStatus = _savedStat;
+} catch(e) {}
+
+function toggleConfigDrawer() {
+    var drawer = document.getElementById('config-drawer');
+    var btn = document.getElementById('btn-toggle-config');
+    if (!drawer) return;
+    var isCollapsed = drawer.classList.toggle('collapsed');
+    if (btn) btn.classList.toggle('active', !isCollapsed);
+    try {
+        localStorage.setItem('config_drawer_collapsed', isCollapsed ? 'true' : 'false');
+    } catch(e) {}
+}
+
+function initConfigDrawer() {
+    try {
+        var drawer = document.getElementById('config-drawer');
+        var btn = document.getElementById('btn-toggle-config');
+        var isCollapsed = localStorage.getItem('config_drawer_collapsed') === 'true';
+        if (drawer) {
+            drawer.classList.toggle('collapsed', isCollapsed);
+        }
+        if (btn) {
+            btn.classList.toggle('active', !isCollapsed);
+        }
+    } catch(e) {}
+}
+
+function handleFilterSearch(val) {
+    searchKeyword = (val || '').toLowerCase().trim();
+    renderIssues();
+}
+
+function clearSearchFilter() {
+    var inp = document.getElementById('filter-search-input');
+    if (inp) inp.value = '';
+    searchKeyword = '';
+    renderIssues();
+}
+
+function selectCategoryFilter(type) {
+    selectedCategory = type || 'all';
+    window.selectedCategory = selectedCategory;
+    try {
+        localStorage.setItem('selected_category_filter', selectedCategory);
+    } catch(e) {}
+
+    var chips = document.querySelectorAll('#type-filter-grid .check-chip');
+    chips.forEach(function(chip) {
+        var chipType = chip.getAttribute('data-type');
+        chip.classList.toggle('active', chipType === selectedCategory);
+    });
+
+    renderIssues();
+}
+
+function selectStatusFilter(status) {
+    selectedStatus = status || 'active';
+    window.selectedStatus = selectedStatus;
+    try {
+        localStorage.setItem('selected_status_filter', selectedStatus);
+    } catch(e) {}
+
+    var pills = document.querySelectorAll('.status-filter-row .status-pill');
+    pills.forEach(function(pill) {
+        var pillStatus = pill.getAttribute('data-status');
+        pill.classList.toggle('active', pillStatus === selectedStatus);
+    });
+
+    updateCategoryCounts();
+    renderIssues();
+}
+
+window.toggleConfigDrawer = toggleConfigDrawer;
+window.initConfigDrawer = initConfigDrawer;
+window.handleFilterSearch = handleFilterSearch;
+window.clearSearchFilter = clearSearchFilter;
+window.selectCategoryFilter = selectCategoryFilter;
+window.selectStatusFilter = selectStatusFilter;
+window.selectedCategory = selectedCategory;
+window.selectedStatus = selectedStatus;
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initConfigDrawer);
+} else {
+    initConfigDrawer();
+}
+
+function getIssueStatus(issue) {
+    if (!issue) return 'active';
+    if (issue.dismissed || issue.status === 'dismissed' || issue.status === 'Dismissed') return 'dismissed';
+    if (issue.resolved || issue.status === 'resolved' || issue.status === 'Resolved') return 'resolved';
+    if (issue.status === 'pending_validation' || issue.status === 'Pending Validation' || isPendingValidationIssue(issue)) return 'pending_validation';
+    if (issue.status === 'needs_review' || issue.status === 'Needs Review' || isNeedsReviewIssue(issue)) return 'needs_review';
+    return 'active';
+}
+
+function getIssueCategoryKey(issue) {
+    if (!issue) return 'other';
+    var cat = (issue.category || '').toLowerCase();
+    var rule = (issue.rule_id || '').toUpperCase();
+    
+    if (cat.includes('spell') || rule.startsWith('SPELL_') || rule.includes('SPELL')) return 'spelling';
+    if (cat.includes('gramm') || rule.startsWith('GRAM_') || rule.includes('GRAM')) return 'grammar';
+    if (cat.includes('punct') || cat.includes('typo') || rule.startsWith('PUNCT_') || rule.includes('PUNCT')) return 'punctuation';
+    if (cat.includes('style') || cat.includes('word') || cat.includes('clarity') || cat.includes('consist') || cat.includes('ai') || rule.startsWith('STYLE_') || rule.startsWith('WORD_')) return 'style';
+    if (cat.includes('format') || cat.includes('struct') || cat.includes('date') || cat.includes('meta') || cat.includes('front') || cat.includes('back') || rule.startsWith('STRUCT_') || rule.startsWith('FMT_') || rule === 'MISSING_AFFILIATION') return 'formatting';
+    if (cat.includes('ref') || cat.includes('citat') || rule.startsWith('REF_') || rule === 'MISSING_REFERENCE_INFORMATION' || rule === 'CE_REFERENCE_INTEGRITY_001' || rule.includes('AUTHOR_DATE')) return 'references';
+    return 'other';
+}
+
+// ── Canonical Issue Store (Single Source of Truth) ───────
+function CanonicalIssueStore() {
+    this.issues = new Map(); // canonicalKey -> issue object
+    this.persistedDecisions = new Map(); // canonicalKey -> { status, resolved_by, timestamp }
+    this.storageKeyPrefix = 'canonical_store_';
+}
+
+CanonicalIssueStore.prototype.getIssueKey = function(issue) {
+    if (!issue) return '';
+    var isDocLevel = !!issue.is_document_level || (issue.para_index !== undefined && issue.para_index < 0);
+    if (isDocLevel) {
+        return 'doc::' + (issue.rule_id || '') + '::' + (issue.original || '').trim() + '::' + (issue.message || '').trim();
+    }
+    var gIdx = issue.global_para_index !== undefined ? issue.global_para_index : (issue.para_index !== undefined ? issue.para_index : 0);
+    var start = (issue.char_start !== undefined && issue.char_start >= 0) ? issue.char_start : (issue.nav_offset !== undefined && issue.nav_offset >= 0 ? issue.nav_offset : 0);
+    var orig = (issue.original || '').trim();
+    var rule = (issue.rule_id || '').trim();
+
+    // Normalize citation rule IDs so lifecycle transitions (provisional -> confirmed missing / resolved) update the same canonical entry
+    var citationRules = ['REF_CITATION_EXTRACT', 'REF_CITATION_MISSING', 'REF_CITATION_RESOLVED', 'MISSING_REFERENCE_INFORMATION', 'CE_REFERENCE_INTEGRITY_001', 'JSD_REF_AUTHOR_DATE_APA7', 'REF_AUTHOR_DATE_APA7'];
+    if (citationRules.indexOf(rule) !== -1 || (issue.category === 'References' && /^\(?[A-Za-z]+[,\s]+\d{4}\)?$/.test(orig))) {
+        rule = 'CITATION_REF';
+    }
+
+    var contextAnchor = (start === 0 && issue.nav_context) ? ('::' + issue.nav_context.substring(0, 15).replace(/\s+/g, '_')) : '';
+    return 'para::' + gIdx + '::' + start + '::' + rule + '::' + orig + contextAnchor;
+};
+
+CanonicalIssueStore.prototype.getAllIssues = function() {
+    return Array.from(this.issues.values());
+};
+
+CanonicalIssueStore.prototype.getIssue = function(key) {
+    return this.issues.get(key);
+};
+
+CanonicalIssueStore.prototype.setIssueStatus = function(key, newStatus, meta) {
+    var issue = this.issues.get(key);
+    if (!issue) return;
+    issue.status = newStatus;
+    issue.dismissed = (newStatus === 'dismissed');
+    issue.resolved = (newStatus === 'resolved');
+    if (newStatus === 'resolved') {
+        issue.resolved_by = (meta && meta.resolved_by) || 'user_manual';
+    } else if (newStatus === 'dismissed') {
+        issue.resolved_by = (meta && meta.resolved_by) || 'user_dismissed';
+    } else {
+        issue.resolved_by = null;
+    }
+    this.persistedDecisions.set(key, {
+        status: newStatus,
+        resolved_by: issue.resolved_by,
+        timestamp: Date.now()
+    });
+    this.saveToStorage();
+};
+
+function isLikelyReferenceEntry(text) {
+    if (!text || text.length < 15) return false;
+    var t = text.trim();
+    var isApa = /^[A-Z][a-zA-Z\s\-\.]*,\s*[A-Z\.\s]+.*\(?\d{4}\)?/i.test(t);
+    var isNumbered = /^(?:\[\d+\]|\d+\.)\s+[A-Z]/i.test(t);
+    var hasRefMetadata = /\b(vol\.?|pp\.?|doi\.org|isbn|journal|proceedings|press|in:\s)/i.test(t) && /\b(19\d\d|20\d\d)\b/.test(t);
+    return isNumbered || (hasRefMetadata && (isApa || t.length > 40));
+}
+
+CanonicalIssueStore.prototype.autoResolveMatchingCitations = function(refEntries) {
+    var self = this;
+    if (!refEntries || refEntries.length === 0) return;
+
+    self.issues.forEach(function(issue, key) {
+        if (issue.status === 'pending_validation' || isPendingValidationIssue(issue)) {
+            var issueGIdx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
+            var orig = (issue.original || '').trim();
+            var matchYear = orig.match(/\b(19\d\d|20\d\d)\b/);
+            var matchAuthor = orig.replace(/[\(\)\[\],]/g, '').replace(/\b(19\d\d|20\d\d)\b/g, '').replace(/\bet al\.?\b/i, '').trim();
+
+            var matched = false;
+            for (var r = 0; r < refEntries.length; r++) {
+                var rEntry = refEntries[r];
+                var rText = typeof rEntry === 'string' ? rEntry : (rEntry.text || '');
+                var rGIdx = (typeof rEntry === 'object' && rEntry.globalIndex !== undefined) ? rEntry.globalIndex : -999;
+
+                // A citation cannot resolve against its own paragraph
+                if (rGIdx !== -999 && issueGIdx !== undefined && rGIdx === issueGIdx) {
+                    continue;
+                }
+
+                if (matchYear && matchAuthor && matchAuthor.length >= 2) {
+                    var authorPart = matchAuthor.split(/\s+/)[0];
+                    if (rText.includes(authorPart) && rText.includes(matchYear[1])) {
+                        matched = true;
+                        break;
+                    }
+                } else if (orig.length >= 4 && rText.includes(orig.replace(/[\(\)]/g, ''))) {
+                    matched = true;
+                    break;
+                }
+            }
+
+            if (matched) {
+                issue.status = 'resolved';
+                issue.resolved = true;
+                issue.resolved_by = 'reference_matched';
+                issue.message = "Reference matched: Validated against reference entry in manuscript.";
+                self.persistedDecisions.set(key, {
+                    status: 'resolved',
+                    resolved_by: 'reference_matched',
+                    timestamp: Date.now()
+                });
+            }
+        }
+    });
+};
+
+CanonicalIssueStore.prototype.addOrUpdateSelection = function(newIssues, analyzedGlobalIndices, rawParagraphTexts) {
+    var self = this;
+    analyzedGlobalIndices = analyzedGlobalIndices || [];
+    var analyzedSet = new Set(analyzedGlobalIndices);
+
+    // 1. Collect reference texts from raw paragraphs and incoming issues
+    var refEntries = [];
+    if (rawParagraphTexts && Array.isArray(rawParagraphTexts)) {
+        rawParagraphTexts.forEach(function(pt, idx) {
+            var ptGIdx = (analyzedGlobalIndices && analyzedGlobalIndices[idx] !== undefined) ? analyzedGlobalIndices[idx] : -999;
+            if (isLikelyReferenceEntry(pt)) {
+                refEntries.push({ text: pt, globalIndex: ptGIdx });
+            }
+        });
+    }
+    (newIssues || []).forEach(function(iss) {
+        if (iss.rule_id === 'REF_CITATION_RESOLVED' || iss.rule_id === 'REF_ENTRY') {
+            if (iss.original) refEntries.push({ text: iss.original, globalIndex: iss.global_para_index });
+        }
+    });
+
+    // 2. Index incoming issues by canonical key
+    var incomingKeys = new Set();
+    var preparedNewIssues = [];
+
+    (newIssues || []).forEach(function(issue) {
+        var key = self.getIssueKey(issue);
+        issue.canonicalKey = key;
+        incomingKeys.add(key);
+        preparedNewIssues.push(issue);
+    });
+
+    // 3. In analyzed paragraphs:
+    // Any existing active/pending issue that is no longer returned was fixed by user edits.
+    self.issues.forEach(function(existingIssue, key) {
+        var gIdx = existingIssue.global_para_index !== undefined ? existingIssue.global_para_index : existingIssue.para_index;
+        if (analyzedSet.has(gIdx) && !incomingKeys.has(key)) {
+            if (existingIssue.status === 'active' || existingIssue.status === 'pending_validation') {
+                existingIssue.status = 'resolved';
+                existingIssue.resolved = true;
+                existingIssue.resolved_by = 'text_edited';
+            }
+        }
+    });
+
+    // 4. Merge incoming issues into store, preserving user decisions
+    preparedNewIssues.forEach(function(incoming) {
+        var key = incoming.canonicalKey;
+        var existing = self.issues.get(key);
+        var persisted = self.persistedDecisions.get(key);
+
+        if (persisted && (persisted.status === 'dismissed' || persisted.status === 'resolved')) {
+            incoming.status = persisted.status;
+            incoming.dismissed = (persisted.status === 'dismissed');
+            incoming.resolved = (persisted.status === 'resolved');
+            incoming.resolved_by = persisted.resolved_by || 'user_manual';
+        } else if (existing && (existing.status === 'dismissed' || existing.status === 'resolved')) {
+            incoming.status = existing.status;
+            incoming.dismissed = existing.dismissed;
+            incoming.resolved = existing.resolved;
+            incoming.resolved_by = existing.resolved_by;
+        } else {
+            if (incoming.status === 'Resolved' || incoming.validation_outcome === 'matched' || incoming.rule_id === 'REF_CITATION_RESOLVED') {
+                incoming.status = 'resolved';
+                incoming.resolved = true;
+                incoming.resolved_by = 'reference_matched';
+            } else if (isPendingValidationIssue(incoming)) {
+                incoming.status = 'pending_validation';
+            } else if (isNeedsReviewIssue(incoming)) {
+                incoming.status = 'needs_review';
+            } else {
+                incoming.status = 'active';
+            }
+        }
+
+        self.issues.set(key, incoming);
+    });
+
+    // 5. Match pending citations against discovered reference entries
+    if (refEntries.length > 0) {
+        self.autoResolveMatchingCitations(refEntries);
+    }
+
+    self.saveToStorage();
+    return self.getAllIssues();
+};
+
+CanonicalIssueStore.prototype.reconcileFullDocument = function(docIssues) {
+    var self = this;
+    var incomingKeys = new Set();
+    var incomingList = docIssues || [];
+
+    incomingList.forEach(function(issue) {
+        var key = self.getIssueKey(issue);
+        issue.canonicalKey = key;
+        incomingKeys.add(key);
+
+        var persisted = self.persistedDecisions.get(key);
+        var existing = self.issues.get(key);
+
+        if (persisted && (persisted.status === 'dismissed' || persisted.status === 'resolved')) {
+            issue.status = persisted.status;
+            issue.dismissed = (persisted.status === 'dismissed');
+            issue.resolved = (persisted.status === 'resolved');
+            issue.resolved_by = persisted.resolved_by || 'user_manual';
+        } else if (existing && (existing.status === 'dismissed' || existing.status === 'resolved')) {
+            issue.status = existing.status;
+            issue.dismissed = existing.dismissed;
+            issue.resolved = existing.resolved;
+            issue.resolved_by = existing.resolved_by;
+        } else {
+            if (issue.rule_id === 'REF_CITATION_MISSING' || issue.validation_outcome === 'confirmed_missing') {
+                issue.status = 'confirmed_missing';
+                issue.severity = 'Error';
+            } else if (isPendingValidationIssue(issue)) {
+                // In full document validation, unreferenced citations are confirmed missing
+                issue.status = 'confirmed_missing';
+                issue.severity = 'Error';
+                issue.rule_id = 'REF_CITATION_MISSING';
+                issue.message = "Confirmed missing reference: No matching entry found in reference list for '" + (issue.original || '') + "'.";
+            } else if (isNeedsReviewIssue(issue)) {
+                issue.status = 'needs_review';
+            } else if (issue.status === 'Resolved' || issue.validation_outcome === 'matched' || issue.rule_id === 'REF_CITATION_RESOLVED') {
+                issue.status = 'resolved';
+                issue.resolved = true;
+                issue.resolved_by = 'reference_matched';
+            } else {
+                issue.status = 'active';
+            }
+        }
+        self.issues.set(key, issue);
+    });
+
+    // Reconcile previous selection findings:
+    self.issues.forEach(function(existingIssue, key) {
+        if (!incomingKeys.has(key)) {
+            if (existingIssue.status === 'pending_validation') {
+                existingIssue.status = 'confirmed_missing';
+                existingIssue.severity = 'Error';
+                existingIssue.rule_id = 'REF_CITATION_MISSING';
+                existingIssue.message = "Confirmed missing reference: No matching entry found in reference list for '" + (existingIssue.original || '') + "'.";
+            } else if (existingIssue.status === 'active') {
+                existingIssue.status = 'resolved';
+                existingIssue.resolved = true;
+                existingIssue.resolved_by = 'document_clean';
+            }
+        }
+    });
+
+    self.saveToStorage();
+    return self.getAllIssues();
+};
+
+CanonicalIssueStore.prototype.getCounts = function(statusScope) {
+    if (!statusScope) statusScope = (typeof selectedStatus !== 'undefined' ? selectedStatus : 'active');
+
+    var counts = {
+        totalAll: this.issues.size,
+        totalActive: 0,
+        errors: 0,
+        warnings: 0,
+        pending: 0,
+        confirmedMissing: 0,
+        needsReview: 0,
+        resolved: 0,
+        dismissed: 0,
+        statuses: {
+            active: 0,
+            pending_validation: 0,
+            needs_review: 0,
+            resolved: 0,
+            dismissed: 0,
+            all: this.issues.size
+        },
+        categories: {
+            all: 0,
+            spelling: 0,
+            grammar: 0,
+            punctuation: 0,
+            style: 0,
+            formatting: 0,
+            references: 0,
+            other: 0,
+            // Backwards-compatible aliases:
+            wording: 0,
+            structure: 0,
+            numbers: 0,
+            symbols: 0
+        }
+    };
+
+    var self = this;
+    this.issues.forEach(function(issue) {
+        var status = getIssueStatus(issue);
+        var sev = (issue.severity || 'warning').toLowerCase();
+        var catKey = getIssueCategoryKey(issue);
+
+        // Status counts across all categories
+        if (status === 'dismissed') {
+            counts.dismissed++;
+            counts.statuses.dismissed++;
+        } else if (status === 'resolved') {
+            counts.resolved++;
+            counts.statuses.resolved++;
+        } else if (status === 'pending_validation') {
+            counts.pending++;
+            counts.statuses.pending_validation++;
+            counts.totalActive++;
+        } else if (status === 'needs_review') {
+            counts.needsReview++;
+            counts.statuses.needs_review++;
+            counts.totalActive++;
+            counts.warnings++;
+        } else {
+            counts.statuses.active++;
+            counts.totalActive++;
+            if (status === 'confirmed_missing' || sev === 'error') {
+                if (status === 'confirmed_missing') counts.confirmedMissing++;
+                counts.errors++;
+            } else {
+                counts.warnings++;
+            }
+        }
+
+        // Category counts: conditioned on statusScope
+        var matchesStatus = false;
+        if (statusScope === 'all') {
+            matchesStatus = true;
+        } else if (statusScope === 'active') {
+            matchesStatus = (status !== 'resolved' && status !== 'dismissed');
+        } else {
+            matchesStatus = (status === statusScope);
+        }
+
+        if (matchesStatus) {
+            counts.categories.all++;
+            if (counts.categories[catKey] !== undefined) {
+                counts.categories[catKey]++;
+            } else {
+                counts.categories.other++;
+            }
+        }
+    });
+
+    counts.categories.wording = counts.categories.style;
+    counts.categories.structure = counts.categories.formatting;
+    counts.categories.numbers = counts.categories.other;
+    counts.categories.symbols = counts.categories.other;
+
+    return counts;
+};
+
+CanonicalIssueStore.prototype.getFilteredIssues = function(catFilter, statusFilter) {
+    catFilter = catFilter || (typeof selectedCategory !== 'undefined' ? selectedCategory : 'all');
+    statusFilter = statusFilter || (typeof selectedStatus !== 'undefined' ? selectedStatus : 'active');
+    var results = [];
+
+    this.issues.forEach(function(issue) {
+        var status = getIssueStatus(issue);
+        var catKey = getIssueCategoryKey(issue);
+
+        // Status filter check
+        if (statusFilter !== 'all') {
+            if (statusFilter === 'active') {
+                if (status === 'resolved' || status === 'dismissed') return;
+            } else {
+                if (status !== statusFilter) return;
+            }
+        }
+
+        // Category filter check
+        if (catFilter !== 'all' && catKey !== catFilter) {
+            return;
+        }
+
+        results.push(issue);
+    });
+
+    return results;
+};
+
+CanonicalIssueStore.prototype.saveToStorage = function() {
+    try {
+        var profileKey = window.currentProfile || (typeof currentProfile !== 'undefined' ? currentProfile : 'default');
+        var data = {
+            persistedDecisions: Array.from(this.persistedDecisions.entries()),
+            issues: Array.from(this.issues.entries())
+        };
+        localStorage.setItem(this.storageKeyPrefix + profileKey, JSON.stringify(data));
+    } catch(e) {}
+};
+
+CanonicalIssueStore.prototype.loadFromStorage = function() {
+    try {
+        var profileKey = window.currentProfile || (typeof currentProfile !== 'undefined' ? currentProfile : 'default');
+        var raw = localStorage.getItem(this.storageKeyPrefix + profileKey);
+        if (raw) {
+            var data = JSON.parse(raw);
+            if (data.persistedDecisions) {
+                this.persistedDecisions = new Map(data.persistedDecisions);
+            }
+            if (data.issues) {
+                this.issues = new Map(data.issues);
+            }
+        }
+    } catch(e) {}
+};
+
+CanonicalIssueStore.prototype.clear = function() {
+    this.issues.clear();
+    this.saveToStorage();
+};
+
+let canonicalIssueStore = new CanonicalIssueStore();
+window.canonicalIssueStore = canonicalIssueStore;
+window.issueStore = canonicalIssueStore;
+
 
 /**
  * Given the raw OOXML string of a single paragraph, returns the effective
@@ -100,6 +705,10 @@ fetch('../config.json')
     .finally(function() { /* Office.onReady is independent, no action needed */ });
 
 // ── Init ─────────────────────────────────────────────────
+Office.initialize = function(reason) {
+    // Called by native Word desktop host runtime
+};
+
 Office.onReady(function(info) {
     if (info.host !== Office.HostType.Word) return;
 
@@ -115,10 +724,12 @@ Office.onReady(function(info) {
 
     // Wire up main buttons
     var btnAnalyze   = document.getElementById('btn-analyze');
+    var btnAnalyzeSelection = document.getElementById('btn-analyze-selection');
     var btnAcceptAll = document.getElementById('btn-accept-all');
     var btnClear     = document.getElementById('btn-clear');
 
-    if (btnAnalyze)   btnAnalyze.addEventListener('click', analyzeDocument);
+    if (btnAnalyze)   btnAnalyze.addEventListener('click', analyzeEntireDocument);
+    if (btnAnalyzeSelection) btnAnalyzeSelection.addEventListener('click', analyzeSelection);
     if (btnAcceptAll) btnAcceptAll.addEventListener('click', acceptAll);
     if (btnClear)     btnClear.addEventListener('click', clearAll);
 
@@ -149,33 +760,41 @@ Office.onReady(function(info) {
         }
     } catch(e) {}
 
-    // Wire up all filter checkboxes via IDs
-    var filterIds = [
-        'filter-spelling', 'filter-grammar', 'filter-punctuation',
-        'filter-numbers', 'filter-symbols', 'filter-structure',
-        'filter-references', 'filter-wording'
-    ];
-    filterIds.forEach(function(id) {
-        var el = document.getElementById(id);
-        if (el) {
-            el.addEventListener('change', function() {
-                // Sync chip visual state
-                var chipId = 'chip-' + id.replace('filter-', '');
-                var chip   = document.getElementById(chipId);
-                if (chip) chip.classList.toggle('active', el.checked);
-                // Re-render filtered list
-                renderIssues();
-            });
-        }
+    // Wire up category chips
+    var chips = document.querySelectorAll('#type-filter-grid .check-chip');
+    chips.forEach(function(chip) {
+        var chipType = chip.getAttribute('data-type');
+        chip.classList.toggle('active', chipType === selectedCategory);
+        chip.addEventListener('click', function(e) {
+            if (chipType) selectCategoryFilter(chipType);
+        });
     });
 
-    // Initialise chip visual states
-    filterIds.forEach(function(id) {
-        var el     = document.getElementById(id);
-        var chipId = 'chip-' + id.replace('filter-', '');
-        var chip   = document.getElementById(chipId);
-        if (el && chip && el.checked) chip.classList.add('active');
+    // Wire up status pills
+    var pills = document.querySelectorAll('.status-filter-row .status-pill');
+    pills.forEach(function(pill) {
+        var pillStat = pill.getAttribute('data-status');
+        pill.classList.toggle('active', pillStat === selectedStatus);
+        pill.addEventListener('click', function(e) {
+            if (pillStat) selectStatusFilter(pillStat);
+        });
     });
+
+    // Wire up summary chips to filter by status
+    var sumTotal = document.getElementById('sum-total');
+    if (sumTotal) sumTotal.addEventListener('click', function() { selectStatusFilter('active'); });
+    var sumPending = document.getElementById('sum-pending');
+    if (sumPending) sumPending.addEventListener('click', function() { selectStatusFilter('pending_validation'); });
+    var sumReview = document.getElementById('sum-review');
+    if (sumReview) sumReview.addEventListener('click', function() { selectStatusFilter('needs_review'); });
+    var sumResolved = document.getElementById('sum-resolved');
+    if (sumResolved) sumResolved.addEventListener('click', function() { selectStatusFilter('resolved'); });
+    var sumDismissed = document.getElementById('sum-dismissed');
+    if (sumDismissed) sumDismissed.addEventListener('click', function() { selectStatusFilter('dismissed'); });
+
+    initConfigDrawer();
+    canonicalIssueStore.loadFromStorage();
+    syncIssuesFromStore();
 });
 
 // ── Loading Overlay ───────────────────────────────────────
@@ -214,6 +833,7 @@ function setLanguage(lang) {
 
 function setProfile(profile) {
     currentProfile = profile;
+    window.currentProfile = profile;
     
     var langMap = {
         'sage_india.json':      'en-GB',
@@ -227,7 +847,7 @@ function setProfile(profile) {
     if (subtitle) {
         var subtitleMap = {
             'sage_india.json':      'SI Style Guide Copyeditor',
-            'jsd.json':             'JSD Journal Copyeditor (SI Extended)',
+            'jsd.json':             'Journal of Surgical Dermatology (JSD) Copyeditor',
             'unisc_risepoint.json': 'UniSC / Risepoint Copyeditor'
         };
         subtitle.textContent = subtitleMap[profile] || 'SI Style Guide Copyeditor';
@@ -239,7 +859,8 @@ function setProfile(profile) {
     try {
         localStorage.setItem('selected_profile', profile);
     } catch(e) {}
-    clearAll(); // Invalidate stale results and highlights
+    canonicalIssueStore.loadFromStorage();
+    syncIssuesFromStore();
 }
 
 function saveApiKey(val) {
@@ -251,24 +872,19 @@ function saveApiKey(val) {
 
 // ── Clear ────────────────────────────────────────────────
 function clearAll() {
-    currentIssues = [];
+    canonicalIssueStore.clear();
+    currentSessionId = '';
     activeCardIndex = -1;
-    var container = document.getElementById('issues-container');
-    if (container) container.innerHTML =
-        '<div class="empty-state" id="initial-empty-state">' +
-            '<div class="empty-state-icon">📋</div>' +
-            '<p>Open a document in Word, configure the checks above, then click <strong>Analyze</strong> to begin copyediting.</p>' +
-        '</div>';
-    var summaryBar = document.getElementById('summary-bar');
-    if (summaryBar) summaryBar.style.display = 'none';
-    var btnAcceptAll = document.getElementById('btn-accept-all');
-    if (btnAcceptAll) btnAcceptAll.disabled = true;
-    setStatus('Configure checks above, then click Analyze.');
+    var searchInput = document.getElementById('filter-search-input');
+    if (searchInput) searchInput.value = '';
+    searchKeyword = '';
+    syncIssuesFromStore();
+    setStatus('Configure checks above, then click Analyze Entire Document.');
 
     // Clear highlights from the document
     Word.run(async function(context) {
         var paragraphs = context.document.body.paragraphs;
-        paragraphs.load('items');
+        paragraphs.load('text');
         await context.sync();
         for (var i = 0; i < paragraphs.items.length; i++) {
             paragraphs.items[i].font.highlightColor = null;
@@ -278,323 +894,856 @@ function clearAll() {
 }
 
 // ── Analyze ──────────────────────────────────────────────
-async function analyzeDocument() {
-    showLoader('Reading selected text…');
-    setStatus('Reading selected text…');
+// ── Safe Batching & Standard-Agnostic Orchestration ──────
+function getStandardDisplayName(profile) {
+    var map = {
+        'sage_india.json': 'Sage India',
+        'jsd.json': 'Journal of Surgical Dermatology',
+        'unisc_risepoint.json': 'UniSC / Risepoint'
+    };
+    return map[profile] || (profile ? profile.replace('.json', '') : 'Journal Standard');
+}
 
-    try {
-        await Word.run(async function(context) {
-            // 1. Try reading the active selection first
-            var selection = context.document.getSelection();
-            var paragraphs = selection.paragraphs;
-            paragraphs.load('items');
-            var body = context.document.body;
-            var bodyParagraphs = body.paragraphs;
-            bodyParagraphs.load('items');
-            await context.sync();
+function updateBatchProgress(currentBatchNum, totalBatches, standardName) {
+    var progressDiv = document.getElementById('batch-progress');
+    var fill = document.getElementById('batch-progress-fill');
+    var text = document.getElementById('batch-progress-text');
+    if (progressDiv) progressDiv.style.display = 'block';
 
-            var text = '';
-            var targetParagraphs = paragraphs;
-            var globalIndices = [];
+    var pct = (totalBatches > 0) ? Math.min(100, Math.round((currentBatchNum / totalBatches) * 100)) : 0;
+    if (fill) fill.style.width = pct + '%';
 
-            if (paragraphs.items.length > 0) {
-                // Load .text and request OOXML (for clean TC text)
-                var ooxmlResults = [];
-                for (var i = 0; i < paragraphs.items.length; i++) {
-                    paragraphs.items[i].load('text');
-                    ooxmlResults.push(paragraphs.items[i].getOoxml());
-                }
-                for (var i = 0; i < bodyParagraphs.items.length; i++) {
-                    bodyParagraphs.items[i].load('text');
-                }
-                await context.sync();
+    var label = 'Analyzing batch ' + currentBatchNum + ' of ' + totalBatches;
+    if (standardName) {
+        label += ' (' + standardName + ')';
+    }
+    if (text) text.textContent = label;
+    setStatus(label + '…');
 
-                // Map each selected paragraph to its global index in the document
-                var lastFoundGlobalIdx = 0;
-                var paraTexts = [];
-                for (var i = 0; i < paragraphs.items.length; i++) {
-                    // Use raw .text for index matching (navigation)
-                    var rawText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
-                    // Use OOXML-cleaned text for analysis (excludes deleted runs)
-                    var cleanText = _effectiveParaText(ooxmlResults[i].value, rawText);
-                    cleanText = cleanText.replace(/\r/g, '').replace(/\n/g, '');
+    var loaderTxt = document.getElementById('loader-text');
+    if (loaderTxt) {
+        loaderTxt.textContent = label + '…';
+    }
+}
 
-                    if (cleanText.trim().length > 0) {
-                        paraTexts.push(cleanText);
+function hideBatchProgress() {
+    var progressDiv = document.getElementById('batch-progress');
+    if (progressDiv) progressDiv.style.display = 'none';
+}
 
-                        var foundIdx = -1;
-                        // Match using raw text so we locate the actual paragraph position
-                        for (var j = lastFoundGlobalIdx; j < bodyParagraphs.items.length; j++) {
-                            if (normalizeText(bodyParagraphs.items[j].text) === normalizeText(rawText)) {
-                                foundIdx = j;
-                                lastFoundGlobalIdx = j + 1;
-                                break;
-                            }
-                        }
-                        if (foundIdx === -1) {
-                            for (var j = 0; j < bodyParagraphs.items.length; j++) {
-                                if (normalizeText(bodyParagraphs.items[j].text) === normalizeText(rawText)) {
-                                    foundIdx = j;
-                                    break;
-                                }
-                            }
-                        }
-                        globalIndices.push(foundIdx !== -1 ? foundIdx : i);
-                    }
-                }
-                text = paraTexts.join('\n');
-            }
+/**
+ * Splits an array of paragraph items into safe batches.
+ * Preserves paragraph boundaries (never splits within a paragraph).
+ * Batches are sized up to maxWordsPerBatch (default 1000) or maxParasPerBatch (default 25).
+ * If a single paragraph exceeds maxWordsPerBatch, it forms its own single-paragraph batch.
+ * Preserves stable 0-based global paragraph indices.
+ */
+function computeSafeBatches(paragraphsData, maxWordsPerBatch, maxParasPerBatch) {
+    maxWordsPerBatch = maxWordsPerBatch || 1000;
+    maxParasPerBatch = maxParasPerBatch || 25;
 
-            // 2. Fall back to entire document if selection is empty/short (e.g. just a cursor blinking)
-            if (!text || text.trim().length < 5) {
-                showLoader('Reading full document…');
-                setStatus('Reading full document…');
+    if (!paragraphsData || paragraphsData.length === 0) {
+        return [];
+    }
 
-                paragraphs = bodyParagraphs;
+    var batches = [];
+    var currentBatchParas = [];
+    var currentBatchWords = 0;
 
-                // Request OOXML for clean TC-aware text
-                var ooxmlResults = [];
-                for (var i = 0; i < paragraphs.items.length; i++) {
-                    ooxmlResults.push(paragraphs.items[i].getOoxml());
-                }
-                await context.sync();
+    for (var i = 0; i < paragraphsData.length; i++) {
+        var pData = paragraphsData[i];
+        var text = pData.cleanText || '';
+        var words = text.split(/\s+/).filter(Boolean).length;
 
-                paraTexts = [];
-                globalIndices = [];
-                for (var i = 0; i < paragraphs.items.length; i++) {
-                    var rawText = (paragraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
-                    var cleanText = _effectiveParaText(ooxmlResults[i].value, rawText);
-                    cleanText = cleanText.replace(/\r/g, '').replace(/\n/g, '');
-                    if (cleanText.trim().length > 0) {
-                        paraTexts.push(cleanText);
-                        globalIndices.push(i);
-                    }
-                }
-                text = paraTexts.join('\n');
-                targetParagraphs = paragraphs;
-            }
+        // If current batch is non-empty and adding this paragraph would exceed limits,
+        // seal current batch and start a new one.
+        if (currentBatchParas.length > 0 &&
+            (currentBatchParas.length >= maxParasPerBatch || (currentBatchWords + words > maxWordsPerBatch))) {
+            batches.push(currentBatchParas);
+            currentBatchParas = [];
+            currentBatchWords = 0;
+        }
 
-            if (!text || text.trim().length === 0) {
-                hideLoader();
-                setStatus('Document is empty.');
-                return;
-            }
+        currentBatchParas.push(pData);
+        currentBatchWords += words;
 
-            // 3. Enforce word count limit to prevent server timeout
-            var wordCount = text.split(/\s+/).filter(Boolean).length;
-            if (wordCount > 1500) {
-                hideLoader();
-                setStatus('ℹ️ Selection is ' + wordCount + ' words. The current text-analysis endpoint processes up to 1,500 words per request. Please highlight a section or chapter (under 1,500 words) to analyze.');
-                return;
-            }
+        // If this single paragraph alone equals or exceeds maxWordsPerBatch,
+        // seal it as its own isolated batch immediately so subsequent text starts fresh.
+        if (words >= maxWordsPerBatch) {
+            batches.push(currentBatchParas);
+            currentBatchParas = [];
+            currentBatchWords = 0;
+        }
+    }
 
-            var profileLabelMap = {
-                'sage_india.json':      'SI Style Guide rules…',
-                'jsd.json':             'JSD Journal rules…',
-                'unisc_risepoint.json': 'UniSC / Risepoint rules…'
-            };
-            var profileLabel = profileLabelMap[currentProfile] || 'SI Style Guide rules…';
-            showLoader('Analyzing with ' + profileLabel);
-            setStatus('Analyzing with ' + profileLabel);
+    if (currentBatchParas.length > 0) {
+        batches.push(currentBatchParas);
+    }
 
-            // currentProfile already contains the .json extension (e.g. 'jsd.json')
-            var configName = currentProfile.endsWith('.json') ? currentProfile : currentProfile + '.json';
-            var isSelection = (targetParagraphs !== bodyParagraphs);
-            var fullDocText = '';
-            if (isSelection && bodyParagraphs && bodyParagraphs.items.length > 0) {
-                var bTexts = [];
-                for (var bi = 0; bi < bodyParagraphs.items.length; bi++) {
-                    var bt = (bodyParagraphs.items[bi].text || '').replace(/\r/g, '').replace(/\n/g, '');
-                    if (bt.trim().length > 0) bTexts.push(bt);
-                }
-                fullDocText = bTexts.join('\n');
-            }
+    var total = batches.length;
+    return batches.map(function(batchList, bIdx) {
+        return {
+            batchIndex: bIdx,
+            batchNumber: bIdx + 1,
+            totalBatches: total,
+            paragraphs: batchList,
+            text: batchList.map(function(p) { return p.cleanText; }).join('\n'),
+            globalIndices: batchList.map(function(p) { return p.globalIndex; })
+        };
+    });
+}
 
-            var response = await fetch(API_BASE + '/analyze', {
+/**
+ * Sends a batch payload to the specified URL with automatic retries and exponential backoff.
+ * Retries on 5xx server errors and network/fetch exceptions. Does not retry 4xx errors.
+ */
+async function sendBatchWithRetry(url, payload, maxRetries, delayMs) {
+    maxRetries = (maxRetries !== undefined) ? maxRetries : 2;
+    delayMs = delayMs || 1000;
+
+    var attempt = 0;
+    while (attempt <= maxRetries) {
+        try {
+            var response = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    text: text,
-                    target_language: currentLanguage,
-                    config: configName,
-                    gemini_api_key: geminiApiKey || '',
-                    is_selection: isSelection,
-                    full_text: isSelection ? fullDocText : text
-                })
+                body: JSON.stringify(payload)
             });
 
-            if (!response.ok) {
-                throw new Error('Server error: ' + response.statusText);
+            if (response.ok) {
+                var json = await response.json();
+                return { ok: true, status: response.status, data: json };
             }
 
-            var issues = await response.json();
-            
-            // Map and verify each issue against the current document state
-            var verifiedIssues = [];
-            var droppedIssuesCount = 0;
+            // 4xx errors indicate client/validation errors that will not succeed upon retry
+            if (response.status >= 400 && response.status < 500) {
+                var errTxt = await response.text();
+                return { ok: false, status: response.status, error: errTxt || response.statusText };
+            }
 
-            issues.forEach(function(issue) {
+            // 5xx errors: eligible for retry
+            if (attempt === maxRetries) {
+                var serverErr = await response.text();
+                return { ok: false, status: response.status, error: serverErr || response.statusText };
+            }
+        } catch (err) {
+            // Network failure or fetch exception: eligible for retry
+            if (attempt === maxRetries) {
+                return { ok: false, error: err.message || String(err) };
+            }
+        }
+
+        attempt++;
+        await new Promise(function(resolve) { setTimeout(resolve, delayMs); });
+        delayMs *= 2; // Exponential backoff
+    }
+
+    return { ok: false, error: 'Maximum retries exceeded' };
+}
+
+// ── Document Cache & Timeout Guard ───────────────────────
+var cachedDocument = {
+    fingerprint: null,
+    paragraphsData: null,
+    fullDocText: null,
+    timestamp: 0
+};
+
+/**
+ * Wraps a promise in a timeout to guarantee the UI never hangs indefinitely.
+ */
+function withTimeout(promise, ms, timeoutMsg) {
+    var timer;
+    var timeoutPromise = new Promise(function(_, reject) {
+        timer = setTimeout(function() {
+            reject(new Error(timeoutMsg || 'Operation timed out after ' + (ms / 1000) + 's'));
+        }, ms);
+    });
+    return Promise.race([
+        promise.then(function(res) {
+            clearTimeout(timer);
+            return res;
+        }),
+        timeoutPromise
+    ]);
+}
+
+// ── Analyze Entire Document ──────────────────────────────
+async function analyzeEntireDocument() {
+    showLoader('Reading complete document…');
+    setStatus('Reading complete document…');
+
+    var paragraphsData = [];
+    var allCleanTexts = [];
+    var totalParasInWord = 0;
+
+    // Phase 1: Fast document reading inside isolated Word.run (< 100ms)
+    try {
+        await Word.run(async function(context) {
+            var bodyParagraphs = context.document.body.paragraphs;
+            bodyParagraphs.load('text');
+            await context.sync();
+
+            totalParasInWord = (bodyParagraphs.items && bodyParagraphs.items.length) || 0;
+            for (var i = 0; i < totalParasInWord; i++) {
+                var rawText = (bodyParagraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
+                if (rawText.trim().length > 0) {
+                    paragraphsData.push({
+                        rawText: rawText,
+                        cleanText: rawText,
+                        globalIndex: i
+                    });
+                    allCleanTexts.push(rawText);
+                }
+            }
+        });
+    } catch (readError) {
+        console.error('Error reading document from Word:', readError);
+        hideLoader();
+        hideBatchProgress();
+        setStatus('❌ Could not read document: ' + (readError.message || readError.toString()));
+        return;
+    }
+
+    if (totalParasInWord === 0 || paragraphsData.length === 0) {
+        hideLoader();
+        hideBatchProgress();
+        setStatus('Document has no readable text content.');
+        return;
+    }
+
+    // Phase 2: Compute batches & transition UI immediately
+    var fullDocText = allCleanTexts.join('\n');
+    var currentDocFingerprint = computeDocFingerprint(fullDocText);
+    if (lastValidatedDocHash && currentDocFingerprint !== lastValidatedDocHash) {
+        docValidationStatus = 'stale';
+    }
+    lastValidatedDocHash = currentDocFingerprint;
+    lastValidatedDocLength = fullDocText.length;
+
+    cachedDocument = {
+        fingerprint: currentDocFingerprint,
+        paragraphsData: paragraphsData,
+        fullDocText: fullDocText,
+        timestamp: Date.now()
+    };
+
+    currentAnalysisScope = 'full_document';
+    docValidationStatus = 'pending';
+
+    var configName = currentProfile.endsWith('.json') ? currentProfile : currentProfile + '.json';
+    var standardName = getStandardDisplayName(currentProfile);
+    var sessionId = getOrCreateSessionId();
+
+    var batches = computeSafeBatches(paragraphsData, 1000, 25);
+    var failedBatches = [];
+    var verifiedBatchIssues = [];
+    var seenVerifiedKeys = new Set();
+
+    showLoader('Analyzing batches (' + standardName + ')…');
+    setStatus('Analyzing batch 1 of ' + batches.length + ' (' + standardName + ')…');
+    updateBatchProgress(1, batches.length, standardName);
+
+    try {
+        for (var bIdx = 0; bIdx < batches.length; bIdx++) {
+            var b = batches[bIdx];
+
+            if (bIdx > 0 && typeof window.checkMidRunDocFingerprint === 'function') {
+                var midRunFp = window.checkMidRunDocFingerprint();
+                if (midRunFp && midRunFp !== currentDocFingerprint) {
+                    docValidationStatus = 'stale';
+                    setStatus('⚠️ Document was modified during analysis. Results invalidated; please re-run analysis.');
+                    return;
+                }
+            }
+
+            updateBatchProgress(b.batchNumber, batches.length, standardName);
+            setStatus('Analyzing batch ' + b.batchNumber + ' of ' + batches.length + ' (' + standardName + ')…');
+
+            var batchPayload = {
+                text: b.text,
+                target_language: currentLanguage,
+                config: configName,
+                gemini_api_key: geminiApiKey || '',
+                is_batch: true,
+                batch_index: b.batchIndex,
+                total_batches: batches.length,
+                session_id: sessionId,
+                global_indices: b.globalIndices,
+                doc_fingerprint: currentDocFingerprint,
+                full_text: fullDocText
+            };
+
+            var batchRes = await sendBatchWithRetry(API_BASE + '/analyze', batchPayload, 2, 1000);
+            if (!batchRes.ok) {
+                failedBatches.push(b.batchNumber);
+                continue;
+            }
+
+            var batchIssues = batchRes.data || [];
+            batchIssues.forEach(function(issue) {
                 var uid = getIssueUid(issue);
                 var isDocLevel = !!issue.is_document_level || (issue.para_index !== undefined && issue.para_index < 0);
-                
-                // Case A: Document-level finding (no specific paragraph index or negative)
+
                 if (isDocLevel) {
                     issue.is_document_level = true;
                     issue.global_para_index = -1;
-                    if (dismissedDocRules.has(issue.rule_id) || dismissedIssueIds.has(uid)) {
-                        issue.dismissed = true;
-                        return;
-                    }
-                    verifiedIssues.push(issue);
+                    if (dismissedDocRules.has(issue.rule_id) || dismissedIssueIds.has(uid)) return;
+                    var docKey = (issue.rule_id || '') + '::' + (issue.original || '') + '::' + (issue.message || '');
+                    if (seenVerifiedKeys.has(docKey)) return;
+                    seenVerifiedKeys.add(docKey);
+                    verifiedBatchIssues.push(issue);
                     return;
                 }
 
-                if (dismissedIssueIds.has(uid)) {
-                    issue.dismissed = true;
-                    return;
-                }
+                if (dismissedIssueIds.has(uid)) return;
 
-                // Case B: Paragraph-specific finding
                 var localIdx = issue.para_index;
-                if (localIdx >= 0 && localIdx < paragraphs.items.length) {
-                    var rawText = paragraphs.items[localIdx].text || '';
-                    var ooxmlVal = (ooxmlResults && ooxmlResults[localIdx]) ? ooxmlResults[localIdx].value : '';
-                    var cleanText = _effectiveParaText(ooxmlVal, rawText);
-                    
+                var gIdx = issue.global_para_index;
+                if (gIdx === undefined || gIdx === null) {
+                    gIdx = (b.globalIndices && localIdx !== undefined && localIdx >= 0 && localIdx < b.globalIndices.length)
+                        ? b.globalIndices[localIdx]
+                        : localIdx;
+                }
+
+                if (gIdx >= 0 && gIdx < totalParasInWord) {
+                    var targetPara = paragraphsData.find(function(p) { return p.globalIndex === gIdx; });
+                    var rawPText = targetPara ? targetPara.rawText : '';
                     var exists = false;
                     if (!issue.original || issue.original.trim() === '') {
                         exists = true;
                     } else if (issue.rule_id === 'AUTHOR_QUERY' || issue.rule_id === 'LANG_GEMINI_AI') {
-                        exists = rawText.trim().length > 0;
+                        exists = rawPText.trim().length > 0;
                     } else {
-                        exists = rawText.includes(issue.original) || cleanText.includes(issue.original);
+                        exists = rawPText.includes(issue.original);
                     }
-                    
+
                     if (exists) {
-                        issue.global_para_index = (globalIndices && globalIndices[localIdx] !== undefined) ? globalIndices[localIdx] : localIdx;
-                        verifiedIssues.push(issue);
-                    } else {
-                        droppedIssuesCount++;
+                        issue.global_para_index = gIdx;
+                        var charOffset = (issue.char_start !== undefined && issue.char_start >= 0) ? issue.char_start : 0;
+                        var paraKey = (issue.rule_id || '') + '::' + gIdx + '::' + (issue.original || '') + '::' + charOffset;
+                        if (seenVerifiedKeys.has(paraKey)) return;
+                        seenVerifiedKeys.add(paraKey);
+                        verifiedBatchIssues.push(issue);
                     }
-                } else {
-                    droppedIssuesCount++;
                 }
             });
+        }
 
-            currentIssues = verifiedIssues;
+        if (failedBatches.length === batches.length) {
+            setStatus('❌ Analysis failed: could not process document batches.');
+            return;
+        }
 
-            hideLoader();
-            renderIssues();
-            updateSummaryBar(verifiedIssues);
+        // Run document-wide validation and citation resolution via /finalize-document
+        updateBatchProgress(batches.length, batches.length, 'Finalizing document checks…');
+        setStatus('Running document-wide checks (' + standardName + ')…');
 
-            var btnAcceptAll = document.getElementById('btn-accept-all');
-            if (verifiedIssues.length > 0) {
-                if (btnAcceptAll) btnAcceptAll.disabled = false;
-                await highlightIssues(context, verifiedIssues, targetParagraphs);
-            } else if (issues.length > 0 && verifiedIssues.length === 0) {
-                // Findings were returned by backend but could not be verified against the current text
-                setStatus('⚠️ ' + issues.length + ' findings returned, but none could be matched to the selected text range.');
-            } else {
-                // Genuine zero issues
-                var scopeNote = (paragraphs === bodyParagraphs) ? 'Entire document is clean!' : 'Selected section is clean!';
-                setStatus('✅ No issues found — ' + scopeNote);
+        var finRes = await sendBatchWithRetry(API_BASE + '/finalize-document', {
+            session_id: sessionId,
+            config: configName,
+            doc_fingerprint: currentDocFingerprint
+        }, 2, 1000);
+
+        var allIncomingIssues = verifiedBatchIssues.slice();
+        if (finRes.ok && finRes.data) {
+            var finData = finRes.data;
+            var finIssues = finData.issues || [];
+            finIssues.forEach(function(iss) {
+                var isDocLvl = !!iss.is_document_level || (iss.para_index !== undefined && iss.para_index < 0);
+                if (isDocLvl) {
+                    iss.is_document_level = true;
+                    iss.global_para_index = -1;
+                }
+                allIncomingIssues.push(iss);
+            });
+            docValidationStatus = 'validated';
+        }
+
+        canonicalIssueStore.reconcileFullDocument(allIncomingIssues);
+        syncIssuesFromStore();
+
+        var btnAcceptAll = document.getElementById('btn-accept-all');
+        if (currentIssues.length > 0) {
+            if (btnAcceptAll) btnAcceptAll.disabled = false;
+            try {
+                await Word.run(async function(hlContext) {
+                    var hlParas = hlContext.document.body.paragraphs;
+                    await highlightIssues(hlContext, currentIssues, hlParas);
+                });
+            } catch (e) {
+                console.warn('Highlighting encountered error:', e);
             }
-        });
-    } catch (error) {
+            if (failedBatches.length > 0) {
+                setStatus('⚠️ Analysis completed with ' + currentIssues.length + ' findings. Batch(es) ' + failedBatches.join(', ') + ' failed to process.');
+            } else {
+                setStatus('✅ Full-document analysis complete (' + standardName + '). ' + currentIssues.length + ' issue(s) found.');
+            }
+        } else {
+            if (failedBatches.length > 0) {
+                setStatus('⚠️ Analysis finished with no findings, but batch(es) ' + failedBatches.join(', ') + ' failed.');
+            } else {
+                setStatus('✅ No issues found — Entire document is clean (' + standardName + ')!');
+            }
+        }
+    } catch (analysisError) {
+        console.error('analyzeEntireDocument processing error:', analysisError);
+        var msg = analysisError ? (analysisError.message || analysisError.toString()) : 'Unknown error';
+        setStatus('❌ Analysis failed: ' + msg);
+    } finally {
         hideLoader();
-        console.error(error);
-        setStatus('Analysis failed: ' + error.message);
+        hideBatchProgress();
     }
 }
 
+// ── Analyze Selection ────────────────────────────────────
+async function analyzeSelection() {
+    showLoader('Reading selected text…');
+    setStatus('Reading selected text…');
+
+    var selectedParasData = [];
+    try {
+        await Word.run(async function(context) {
+            var selection = context.document.getSelection();
+            var selParagraphs = selection.paragraphs;
+            selParagraphs.load('text');
+
+            var bodyParagraphs = null;
+            if (!cachedDocument || !cachedDocument.paragraphsData || cachedDocument.paragraphsData.length === 0) {
+                bodyParagraphs = context.document.body.paragraphs;
+                bodyParagraphs.load('text');
+            }
+            await context.sync();
+
+            if (bodyParagraphs && bodyParagraphs.items) {
+                var pData = [];
+                var allClean = [];
+                for (var b = 0; b < bodyParagraphs.items.length; b++) {
+                    var bText = (bodyParagraphs.items[b].text || '').replace(/\r/g, '').replace(/\n/g, '');
+                    if (bText.trim().length > 0) {
+                        pData.push({ rawText: bText, cleanText: bText, globalIndex: b });
+                        allClean.push(bText);
+                    }
+                }
+                var fullTxt = allClean.join('\n');
+                cachedDocument = {
+                    fingerprint: computeDocFingerprint(fullTxt),
+                    paragraphsData: pData,
+                    fullDocText: fullTxt,
+                    timestamp: Date.now()
+                };
+            }
+
+            if (!selParagraphs.items || selParagraphs.items.length === 0) return;
+
+            for (var i = 0; i < selParagraphs.items.length; i++) {
+                var rawText = (selParagraphs.items[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
+                if (rawText.trim().length > 0) {
+                    var gIdx = i;
+                    if (cachedDocument && cachedDocument.paragraphsData) {
+                        var normRaw = normalizeText(rawText);
+                        var match = cachedDocument.paragraphsData.find(function(p) {
+                            return normalizeText(p.cleanText) === normRaw;
+                        });
+                        if (match) gIdx = match.globalIndex;
+                    }
+                    selectedParasData.push({
+                        rawText: rawText,
+                        cleanText: rawText,
+                        globalIndex: gIdx,
+                        localIndex: i
+                    });
+                }
+            }
+        });
+    } catch (readError) {
+        console.error('Error reading selection from Word:', readError);
+        hideLoader();
+        setStatus('❌ Could not read selection: ' + (readError.message || readError.toString()));
+        return;
+    }
+
+    if (selectedParasData.length === 0) {
+        hideLoader();
+        setStatus('Please select text in the document to analyze selection.');
+        return;
+    }
+
+    var selText = selectedParasData.map(function(p) { return p.cleanText; }).join('\n');
+    var fullDocText = cachedDocument ? (cachedDocument.fullDocText || '') : '';
+    var currentDocFingerprint = computeDocFingerprint(fullDocText || selText);
+
+    currentAnalysisScope = 'selection';
+    docValidationStatus = 'pending';
+
+    var configName = currentProfile.endsWith('.json') ? currentProfile : currentProfile + '.json';
+    var standardName = getStandardDisplayName(currentProfile);
+    var sessionId = getOrCreateSessionId();
+
+    showLoader('Analyzing selection (' + standardName + ')…');
+    setStatus('Analyzing selection (' + standardName + ')…');
+
+    try {
+        var selPayload = {
+            text: selText,
+            target_language: currentLanguage,
+            config: configName,
+            gemini_api_key: geminiApiKey || '',
+            is_selection: true,
+            analysis_scope: 'selection',
+            full_text: fullDocText,
+            session_id: sessionId,
+            global_indices: selectedParasData.map(function(p) { return p.globalIndex; }),
+            doc_fingerprint: currentDocFingerprint
+        };
+
+        var res = await sendBatchWithRetry(API_BASE + '/analyze', selPayload, 2, 1000);
+        if (!res.ok) {
+            setStatus('❌ Selection analysis failed: ' + (res.error || 'Server error'));
+            return;
+        }
+
+        var verifiedSelectionIssues = [];
+        var seenVerifiedKeys = new Set();
+        var rawIssues = res.data || [];
+
+        rawIssues.forEach(function(issue) {
+            var uid = getIssueUid(issue);
+            var isDocLevel = !!issue.is_document_level || (issue.para_index !== undefined && issue.para_index < 0);
+
+            if (isDocLevel) {
+                issue.is_document_level = true;
+                issue.global_para_index = -1;
+                if (dismissedDocRules.has(issue.rule_id) || dismissedIssueIds.has(uid)) return;
+                var docKey = (issue.rule_id || '') + '::' + (issue.original || '') + '::' + (issue.message || '');
+                if (seenVerifiedKeys.has(docKey)) return;
+                seenVerifiedKeys.add(docKey);
+                verifiedSelectionIssues.push(issue);
+                return;
+            }
+
+            if (dismissedIssueIds.has(uid)) return;
+
+            var localIdx = issue.para_index;
+            var gIdx = issue.global_para_index;
+            if (gIdx === undefined || gIdx === null) {
+                gIdx = (selectedParasData[localIdx] ? selectedParasData[localIdx].globalIndex : localIdx);
+            }
+            issue.global_para_index = gIdx;
+
+            var charOffset = (issue.char_start !== undefined && issue.char_start >= 0) ? issue.char_start : 0;
+            var paraKey = (issue.rule_id || '') + '::' + gIdx + '::' + (issue.original || '') + '::' + charOffset;
+            if (seenVerifiedKeys.has(paraKey)) return;
+            seenVerifiedKeys.add(paraKey);
+            verifiedSelectionIssues.push(issue);
+        });
+
+        var rawParas = selectedParasData.map(function(p) { return p.cleanText; });
+        var analyzedIndices = selectedParasData.map(function(p) { return p.globalIndex; });
+        canonicalIssueStore.addOrUpdateSelection(verifiedSelectionIssues, analyzedIndices, rawParas);
+        syncIssuesFromStore();
+
+        var btnAcceptAll = document.getElementById('btn-accept-all');
+        if (currentIssues.length > 0) {
+            if (btnAcceptAll) btnAcceptAll.disabled = false;
+            try {
+                await Word.run(async function(hlContext) {
+                    var sel = hlContext.document.getSelection();
+                    await highlightIssues(hlContext, currentIssues, sel.paragraphs);
+                });
+            } catch (e) {
+                console.warn('Highlighting selection error:', e);
+            }
+        }
+        setStatus('✅ Selection analysis complete (' + standardName + '). ' + verifiedSelectionIssues.length + ' finding(s) in selection.');
+    } catch (selError) {
+        console.error('analyzeSelection processing error:', selError);
+        var msg = selError ? (selError.message || selError.toString()) : 'Unknown error';
+        setStatus('❌ Analysis failed: ' + msg);
+    } finally {
+        hideLoader();
+        hideBatchProgress();
+    }
+}
+
+// Backwards-compatible alias
+var analyzeDocument = analyzeEntireDocument;
+
 // ── Summary Bar ──────────────────────────────────────────
-function updateSummaryBar(issues) {
+// ── Category Counts & Summary Bar (Single Source of Truth) ─
+function updateCategoryCounts() {
+    var counts = canonicalIssueStore.getCounts(selectedStatus);
+    var catMap = {
+        'count-all': counts.categories.all,
+        'count-spelling': counts.categories.spelling,
+        'count-grammar': counts.categories.grammar,
+        'count-punctuation': counts.categories.punctuation,
+        'count-style': counts.categories.style,
+        'count-formatting': counts.categories.formatting,
+        'count-references': counts.categories.references,
+        'count-other': counts.categories.other,
+        // Legacy aliases:
+        'count-numbers': counts.categories.other,
+        'count-symbols': counts.categories.other,
+        'count-structure': counts.categories.formatting,
+        'count-wording': counts.categories.style
+    };
+    for (var id in catMap) {
+        var el = document.getElementById(id);
+        if (el) {
+            el.textContent = '(' + (catMap[id] !== undefined ? catMap[id] : 0) + ')';
+        }
+    }
+
+    var statusMap = {
+        'status-count-active': counts.totalActive,
+        'status-count-pending': counts.pending,
+        'status-count-review': counts.needsReview,
+        'status-count-resolved': counts.resolved,
+        'status-count-dismissed': counts.dismissed,
+        'status-count-all': counts.totalAll
+    };
+    for (var sid in statusMap) {
+        var sel = document.getElementById(sid);
+        if (sel) {
+            sel.textContent = statusMap[sid] !== undefined ? statusMap[sid] : 0;
+        }
+    }
+}
+
+function updateSummaryBar() {
     var bar = document.getElementById('summary-bar');
     if (!bar) return;
 
-    var list = issues || currentIssues;
-    var actionable = list.filter(function(i) {
-        return !i.dismissed && (i.original || i.is_document_level || i.rule_id === 'AUTHOR_QUERY' || (i.para_index !== undefined && i.para_index < 0));
-    });
-    var errors     = actionable.filter(function(i) { return (i.severity || '').toLowerCase() === 'error'; }).length;
-    var warnings   = actionable.filter(function(i) { return (i.severity || '').toLowerCase() === 'warning'; }).length;
+    var counts = canonicalIssueStore.getCounts();
 
-    var elTotal    = document.getElementById('sum-total');
-    var elErrors   = document.getElementById('sum-errors');
+    var elTotal = document.getElementById('sum-total');
+    var elErrors = document.getElementById('sum-errors');
     var elWarnings = document.getElementById('sum-warnings');
-    if (elTotal)    elTotal.textContent    = actionable.length + ' issues';
-    if (elErrors)   elErrors.textContent   = errors    + ' errors';
-    if (elWarnings) elWarnings.textContent = warnings  + ' warnings';
+    var elPending = document.getElementById('sum-pending');
+    var elConfirmed = document.getElementById('sum-confirmed-missing');
+    var elReview = document.getElementById('sum-review');
+    var elResolved = document.getElementById('sum-resolved');
+    var elDismissed = document.getElementById('sum-dismissed');
 
-    bar.style.display = actionable.length > 0 ? 'flex' : 'none';
+    if (elTotal) elTotal.textContent = counts.totalActive + (counts.totalActive === 1 ? ' issue' : ' issues');
+    if (elErrors) elErrors.textContent = counts.errors + (counts.errors === 1 ? ' error' : ' errors');
+    if (elWarnings) elWarnings.textContent = counts.warnings + (counts.warnings === 1 ? ' warning' : ' warnings');
+
+    if (elPending) {
+        elPending.textContent = counts.pending + ' pending validation';
+        elPending.style.display = counts.pending > 0 ? 'flex' : 'none';
+    }
+    if (elConfirmed) {
+        elConfirmed.textContent = counts.confirmedMissing + ' missing refs';
+        elConfirmed.style.display = counts.confirmedMissing > 0 ? 'flex' : 'none';
+    }
+    if (elReview) {
+        elReview.textContent = counts.needsReview + ' needs review';
+        elReview.style.display = counts.needsReview > 0 ? 'flex' : 'none';
+    }
+    if (elResolved) {
+        elResolved.textContent = counts.resolved + ' resolved';
+        elResolved.style.display = counts.resolved > 0 ? 'flex' : 'none';
+    }
+    if (elDismissed) {
+        elDismissed.textContent = counts.dismissed + ' dismissed';
+        elDismissed.style.display = counts.dismissed > 0 ? 'flex' : 'none';
+    }
+
+    var hasAny = (counts.totalActive > 0 || counts.pending > 0 || counts.confirmedMissing > 0 || counts.resolved > 0 || counts.dismissed > 0);
+    bar.style.display = hasAny ? 'flex' : 'none';
+}
+
+function syncIssuesFromStore() {
+    currentIssues = canonicalIssueStore.getAllIssues();
+    window.currentIssues = currentIssues;
+    updateCategoryCounts();
+    updateSummaryBar();
+    renderIssues();
+    var btnAcceptAll = document.getElementById('btn-accept-all');
+    if (btnAcceptAll) {
+        var fixableCount = currentIssues.filter(function(i) {
+            return (i.status !== 'resolved' && i.status !== 'dismissed' && i.corrected);
+        }).length;
+        btnAcceptAll.disabled = (fixableCount === 0);
+    }
 }
 
 // ── Highlight ────────────────────────────────────────────
 async function highlightIssues(context, issues, targetParagraphs) {
-    targetParagraphs.load('items');
-    await context.sync();
+    if (!issues || issues.length === 0 || !targetParagraphs) return;
+    try {
+        targetParagraphs.load('items');
+        await context.sync();
 
-    for (var i = 0; i < issues.length; i++) {
-        var issue = issues[i];
-        if (!issue.original || issue.original.trim() === '') continue;
+        var maxHighlights = Math.min(issues.length, 30);
+        for (var i = 0; i < maxHighlights; i++) {
+            var issue = issues[i];
+            if (!issue.original || issue.original.trim() === '') continue;
 
-        var idx = issue.para_index;
-        if (idx === undefined || idx < 0 || idx >= targetParagraphs.items.length) continue;
+            var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
+            if (idx === undefined || idx < 0 || !targetParagraphs.items || idx >= targetParagraphs.items.length) continue;
 
-        try {
-            var para = targetParagraphs.items[idx];
-            if (issue.original.length > 250) {
-                para.font.highlightColor = 'Yellow';
-            } else {
+            try {
+                var para = targetParagraphs.items[idx];
+                if (issue.original.length > 250) {
+                    para.font.highlightColor = 'Yellow';
+                } else {
+                    var sr = para.search(issue.original, { matchCase: true });
+                    sr.load('items');
+                    await context.sync();
+                    if (sr.items) {
+                        for (var j = 0; j < sr.items.length; j++) {
+                            sr.items[j].font.highlightColor = 'Yellow';
+                        }
+                    }
+                }
+            } catch(e) { /* skip unhighlightable paragraphs */ }
+        }
+        await context.sync();
+    } catch(e) {
+        console.warn('highlightIssues error:', e);
+    }
+}
+
+function clearIssueHighlight(issue) {
+    if (!issue) return;
+    var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
+    if (idx === undefined || idx < 0) return;
+    try {
+        Word.run(async function(context) {
+            var paragraphs = context.document.body.paragraphs;
+            paragraphs.load('items');
+            await context.sync();
+            if (!paragraphs.items || idx >= paragraphs.items.length) return;
+            var para = paragraphs.items[idx];
+            if (issue.original && issue.original.length > 250) {
+                para.font.highlightColor = null;
+            } else if (issue.original) {
                 var sr = para.search(issue.original, { matchCase: true });
                 sr.load('items');
                 await context.sync();
-                for (var j = 0; j < sr.items.length; j++) {
-                    sr.items[j].font.highlightColor = 'Yellow';
+                if (sr.items && sr.items.length > 0) {
+                    for (var j = 0; j < sr.items.length; j++) sr.items[j].font.highlightColor = null;
+                } else {
+                    para.font.highlightColor = null;
                 }
             }
-        } catch(e) { /* skip unhighlightable paragraphs */ }
+            await context.sync();
+        }).catch(function(e) { console.warn('Clear highlight error:', e); });
+    } catch(e) {}
+}
+
+function resolveIssueByKey(key) {
+    var issue = canonicalIssueStore.getIssue(key);
+    if (!issue) return;
+    canonicalIssueStore.setIssueStatus(key, 'resolved', { resolved_by: 'user_manual' });
+    clearIssueHighlight(issue);
+    logAudit(issue, 'RESOLVED', '');
+    syncIssuesFromStore();
+}
+
+function dismissIssueByKey(key) {
+    var issue = canonicalIssueStore.getIssue(key);
+    if (!issue) return;
+    canonicalIssueStore.setIssueStatus(key, 'dismissed', { resolved_by: 'user_dismissed' });
+    dismissedIssueIds.add(getIssueUid(issue));
+    if (issue.is_document_level || (issue.para_index !== undefined && issue.para_index < 0)) {
+        dismissedDocRules.add(issue.rule_id);
     }
-    await context.sync();
+    clearIssueHighlight(issue);
+    logAudit(issue, 'DISMISSED', '');
+    syncIssuesFromStore();
+}
+
+function reopenIssueByKey(key) {
+    var issue = canonicalIssueStore.getIssue(key);
+    if (!issue) return;
+    canonicalIssueStore.setIssueStatus(key, 'active');
+    syncIssuesFromStore();
+}
+
+function resolveIssue(index) {
+    var issue = currentIssues[index];
+    if (!issue) return;
+    var key = issue.canonicalKey || canonicalIssueStore.getIssueKey(issue);
+    resolveIssueByKey(key);
+}
+
+function dismissIssue(index) {
+    var issue = currentIssues[index];
+    if (!issue) return;
+    var key = issue.canonicalKey || canonicalIssueStore.getIssueKey(issue);
+    dismissIssueByKey(key);
+}
+
+function reopenIssue(index) {
+    var issue = currentIssues[index];
+    if (!issue) return;
+    var key = issue.canonicalKey || canonicalIssueStore.getIssueKey(issue);
+    reopenIssueByKey(key);
 }
 
 // ── Create Issue Card ────────────────────────────────────
 function createIssueCard(issue, index, isDocLevel) {
     var card = document.createElement('div');
     card.id = 'issue-' + index;
+    var key = issue.canonicalKey || canonicalIssueStore.getIssueKey(issue);
+    card.setAttribute('data-key', key);
 
+    var status = issue.status || (issue.dismissed ? 'dismissed' : (issue.resolved ? 'resolved' : 'active'));
+    var isPending = (status === 'pending_validation' || isPendingValidationIssue(issue));
+    var isNeedsReview = (status === 'needs_review' || isNeedsReviewIssue(issue));
+    var isConfirmedMissing = (status === 'confirmed_missing' || issue.rule_id === 'REF_CITATION_MISSING');
+    var isResolved = (status === 'resolved');
+    var isDismissed = (status === 'dismissed');
     var isAuthorQuery = (issue.rule_id === 'AUTHOR_QUERY');
-    if (isAuthorQuery) {
-        card.className = 'issue-card severity-query' + (isDocLevel ? ' doc-level-card' : '');
-        card.title = isDocLevel ? 'Author Query — Manuscript-wide query' : 'Author Query — for communication with the author only';
-        card.innerHTML =
-            '<div class="issue-header">' +
-                '<span class="issue-rule" style="color:#1d6fa5;">❓ Author Query</span>' +
-                '<div class="issue-badges">' +
-                    '<span class="badge badge-query">' + escHtml(issue.category) + '</span>' +
-                    (isDocLevel ? '<span class="badge badge-doc-level">Doc-wide</span>' : '') +
-                    '<span class="badge badge-aq">AQ</span>' +
-                '</div>' +
-            '</div>' +
-            '<div class="issue-msg aq-msg">' + escHtml(issue.message) + '</div>' +
-            (isDocLevel ? '<div class="doc-level-note">📄 Document-level query (applies across the manuscript)</div>' : '') +
-            '<div class="card-actions">' +
-                '<button class="btn-action ignore" data-action="ignore" data-index="' + index + '">✕ Dismiss</button>' +
-            '</div>';
-
-        var dismissBtn = card.querySelector('[data-action="ignore"]');
-        if (dismissBtn) {
-            dismissBtn.addEventListener('click', function(e) {
-                e.stopPropagation();
-                ignoreFix(index);
-            });
-        }
-        return card;
-    }
 
     var sev = (issue.severity || 'warning').toLowerCase();
-    var sevClass = sev === 'error' ? 'badge-error' : 'badge-warning';
-    var cardClass = (sev === 'error' ? 'severity-error' : 'severity-warning') + (isDocLevel ? ' doc-level-card' : '');
+    var cardClass = 'issue-card';
+
+    if (isResolved) {
+        cardClass += ' status-resolved';
+    } else if (isDismissed) {
+        cardClass += ' status-dismissed';
+    } else if (isPending) {
+        cardClass += ' severity-pending-val';
+    } else if (isConfirmedMissing || sev === 'error') {
+        cardClass += ' severity-error';
+    } else if (isAuthorQuery) {
+        cardClass += ' severity-query';
+    } else {
+        cardClass += ' severity-warning';
+    }
+
+    if (isDocLevel) cardClass += ' doc-level-card';
+    if (issue.is_stale) cardClass += ' issue-card-stale';
+
+    card.className = cardClass;
+
+    // Status Badges
+    var statusBadgeHtml = '';
+    if (isResolved) {
+        var resLabel = (issue.resolved_by === 'reference_matched') ? 'Ref Matched' : 'Resolved';
+        statusBadgeHtml = '<span class="badge badge-status-resolved">' + escHtml(resLabel) + '</span>';
+    } else if (isDismissed) {
+        statusBadgeHtml = '<span class="badge badge-status-dismissed">Dismissed</span>';
+    } else if (isConfirmedMissing) {
+        statusBadgeHtml = '<span class="badge badge-status-missing">Missing Ref</span>';
+    } else if (isPending) {
+        statusBadgeHtml = '<span class="badge badge-pending">Pending Validation</span>';
+    } else if (isNeedsReview) {
+        statusBadgeHtml = '<span class="badge badge-needs-review">Needs Review</span>';
+    } else if (isAuthorQuery) {
+        statusBadgeHtml = '<span class="badge badge-aq">AQ</span>';
+    } else {
+        var sevBadgeClass = (sev === 'error') ? 'badge-error' : 'badge-warning';
+        statusBadgeHtml = '<span class="badge ' + sevBadgeClass + '">' + escHtml(issue.severity || 'Warn') + '</span>';
+    }
+
+    var staleBadge = issue.is_stale ? '<span class="badge badge-stale" style="background:#fff3cd;color:#856404;font-size:0.7rem;padding:2px 5px;border-radius:3px;">Stale</span>' : '';
+    var staleBanner = issue.is_stale ? '<div class="stale-banner" style="font-size:0.75rem;color:#856404;background:#fff3cd;padding:4px 6px;border-radius:4px;margin-bottom:6px;">⚠️ Document was modified. Re-analysis required.</div>' : '';
 
     var correctedHtml = issue.corrected
         ? '<span class="preview-arrow">→</span><span class="preview-corrected">' + escHtml(issue.corrected) + '</span>'
@@ -609,33 +1758,34 @@ function createIssueCard(issue, index, isDocLevel) {
             '</div>';
     }
 
-    var navHint = isDocLevel ? 'Document-level finding' : 'Click to navigate in document';
-    card.className = 'issue-card ' + cardClass;
-    card.title = navHint;
-
+    // Action Buttons
     var actionsHtml = '';
-    if (isDocLevel) {
-        actionsHtml = '<button class="btn-action ignore" data-action="ignore" data-index="' + index + '">✕ Dismiss</button>';
+    if (isResolved || isDismissed) {
+        actionsHtml = '<button class="btn-action reopen" data-action="reopen" data-key="' + escAttr(key) + '">↩ Reopen</button>';
     } else {
-        actionsHtml =
-            (issue.corrected
-                ? '<button class="btn-action accept" data-action="accept" data-index="' + index + '">✔ Accept</button>'
-                : '') +
-            (issue.original ? '<button class="btn-action edit" data-action="edit" data-index="' + index + '">✎ Edit</button>' : '') +
-            '<button class="btn-action ignore" data-action="ignore" data-index="' + index + '">✕ Ignore</button>';
+        if (issue.corrected) {
+            actionsHtml += '<button class="btn-action accept" data-action="accept" data-key="' + escAttr(key) + '" data-index="' + index + '">✔ Accept</button>';
+        }
+        if (issue.original && !isDocLevel) {
+            actionsHtml += '<button class="btn-action edit" data-action="edit" data-key="' + escAttr(key) + '" data-index="' + index + '">✎ Edit</button>';
+        }
+        actionsHtml += '<button class="btn-action resolve" data-action="resolve" data-key="' + escAttr(key) + '" data-index="' + index + '">✔ Resolve</button>';
+        actionsHtml += '<button class="btn-action dismiss" data-action="dismiss" data-key="' + escAttr(key) + '" data-index="' + index + '">✕ Dismiss</button>';
     }
 
     card.innerHTML =
         '<div class="issue-header">' +
             '<span class="issue-rule">' + escHtml(issue.rule_id) + '</span>' +
             '<div class="issue-badges">' +
-                '<span class="badge badge-category">' + escHtml(issue.category) + '</span>' +
+                '<span class="badge badge-category">' + escHtml(issue.category || 'General') + '</span>' +
                 (isDocLevel ? '<span class="badge badge-doc-level">Doc-wide</span>' : '') +
-                '<span class="badge ' + sevClass + '">' + escHtml(issue.severity || 'Warn') + '</span>' +
+                statusBadgeHtml +
+                staleBadge +
             '</div>' +
         '</div>' +
-        '<div class="issue-msg">' + escHtml(issue.message) + '</div>' +
-        (isDocLevel ? '<div class="doc-level-note">📄 Document-level finding (not tied to a specific paragraph)</div>' : '') +
+        staleBanner +
+        '<div class="issue-msg">' + escHtml(issue.message || '') + '</div>' +
+        (isDocLevel ? '<div class="doc-level-note">📄 Document-level finding (applies across the manuscript)</div>' : '') +
         previewBoxHtml +
         '<div class="card-actions">' + actionsHtml + '</div>';
 
@@ -652,10 +1802,13 @@ function createIssueCard(issue, index, isDocLevel) {
         btn.addEventListener('click', function(e) {
             e.stopPropagation();
             var action = btn.getAttribute('data-action');
+            var k = btn.getAttribute('data-key');
             var idx = parseInt(btn.getAttribute('data-index'), 10);
-            if (action === 'accept') applyFix(idx);
+            if (action === 'accept') applyFixByKey(k, idx);
             if (action === 'edit') editFix(idx);
-            if (action === 'ignore') ignoreFix(idx);
+            if (action === 'resolve') resolveIssueByKey(k);
+            if (action === 'dismiss' || action === 'ignore') dismissIssueByKey(k);
+            if (action === 'reopen') reopenIssueByKey(k);
         });
     });
 
@@ -668,70 +1821,80 @@ function renderIssues() {
     if (!container) return;
     container.innerHTML = '';
 
-    // Null-safe filter reads
-    function isChecked(id) {
-        var el = document.getElementById(id);
-        return el ? el.checked : true;
-    }
-
-    var fSpelling    = isChecked('filter-spelling');
-    var fGrammar     = isChecked('filter-grammar');
-    var fPunctuation = isChecked('filter-punctuation');
-    var fNumbers     = isChecked('filter-numbers');
-    var fSymbols     = isChecked('filter-symbols');
-    var fStructure   = isChecked('filter-structure');
-    var fReferences  = isChecked('filter-references');
-    var fWording     = isChecked('filter-wording');
-
-    var manualCount   = 0;
-    var docLevelItems  = [];
+    var manualCount = 0;
+    var docLevelItems = [];
     var paraLevelItems = [];
+    var pendingValidationItems = [];
 
-    currentIssues.forEach(function(issue, index) {
-        if (issue.dismissed) return;
+    var allIssues = canonicalIssueStore.getAllIssues();
+    var activeIssues = [];
 
-        var isAuthorQuery = (issue.rule_id === 'AUTHOR_QUERY');
-        var isDocLevel    = !!issue.is_document_level || (issue.para_index !== undefined && issue.para_index < 0);
-
-        if (!isAuthorQuery && !isDocLevel && !issue.original) return;
-
-        var cat = (issue.category || '').toLowerCase();
-        var isSpelling    = cat.includes('spelling');
-        var isGrammar     = cat.includes('grammar');
-        var isPunct       = cat.includes('punctuation') || cat.includes('typography');
-        var isNumbers     = cat.includes('numbers') || cat.includes('units');
-        var isSymbols     = cat.includes('symbols');
-        var isStructure   = cat.includes('format') || cat.includes('struct') || cat.includes('dates') || cat.includes('metadata') || cat.includes('front');
-        var isReferences  = cat.includes('references');
-        var isWording     = cat.includes('word') || cat.includes('ai') || cat.includes('consistency');
-        var isOther       = !isSpelling && !isGrammar && !isPunct && !isNumbers && !isSymbols && !isStructure && !isReferences && !isWording;
-
-        var show = isAuthorQuery;
-        if (!show) {
-            if (isSpelling   && fSpelling)    show = true;
-            if (isGrammar    && fGrammar)     show = true;
-            if (isPunct      && fPunctuation) show = true;
-            if (isNumbers    && fNumbers)     show = true;
-            if (isSymbols    && fSymbols)     show = true;
-            if (isStructure  && fStructure)   show = true;
-            if (isReferences && fReferences)  show = true;
-            if (isWording    && fWording)     show = true;
-            if (isOther      && fWording)     show = true;
+    allIssues.forEach(function(issue, index) {
+        var status = getIssueStatus(issue);
+        var isResolved = (status === 'resolved');
+        var isDismissed = (status === 'dismissed');
+        if (!isResolved && !isDismissed) {
+            activeIssues.push(issue);
         }
 
-        if (!show) return;
+        // 1. Status Filter Check
+        var matchesStatus = false;
+        if (selectedStatus === 'all') {
+            matchesStatus = true;
+        } else if (selectedStatus === 'active') {
+            matchesStatus = (!isResolved && !isDismissed);
+        } else {
+            matchesStatus = (status === selectedStatus);
+        }
+        if (!matchesStatus) return;
 
-        if (isDocLevel) {
+        // 2. Category Filter Check
+        var catKey = getIssueCategoryKey(issue);
+        var matchesCategory = (selectedCategory === 'all' || catKey === selectedCategory);
+        if (!matchesCategory) return;
+
+        // 3. Search Keyword Check
+        if (searchKeyword) {
+            var orig = (issue.original || '').toLowerCase();
+            var corr = (issue.corrected || '').toLowerCase();
+            var msg = (issue.message || '').toLowerCase();
+            var rule = (issue.rule_id || '').toLowerCase();
+            var cat = (issue.category || '').toLowerCase();
+            if (!orig.includes(searchKeyword) &&
+                !corr.includes(searchKeyword) &&
+                !msg.includes(searchKeyword) &&
+                !rule.includes(searchKeyword) &&
+                !cat.includes(searchKeyword)) {
+                return;
+            }
+        }
+
+        var isPending = (status === 'pending_validation' || isPendingValidationIssue(issue));
+        var isDocLevel = !!issue.is_document_level || (issue.para_index !== undefined && issue.para_index < 0);
+
+        if (isPending) {
+            pendingValidationItems.push({ issue: issue, index: index });
+        } else if (isDocLevel) {
             docLevelItems.push({ issue: issue, index: index });
         } else {
-            if (!issue.corrected) manualCount++;
+            if (!issue.corrected && !isResolved && !isDismissed) manualCount++;
             paraLevelItems.push({ issue: issue, index: index });
         }
     });
 
-    var visibleCount = docLevelItems.length + paraLevelItems.length;
+    var visibleCount = docLevelItems.length + paraLevelItems.length + pendingValidationItems.length;
 
-    // 1. Render Document-Level Section if any doc-level items
+    // 0. Render Stale Invalidation Banner if document was modified after full validation
+    if (docValidationStatus === 'stale') {
+        var staleBanner = document.createElement('div');
+        staleBanner.className = 'stale-validation-banner';
+        staleBanner.id = 'stale-validation-banner';
+        staleBanner.innerHTML =
+            '<strong>⚠️ Document edited:</strong> Previous full-document validation is stale. Re-run analysis on the full document to update reference validation.';
+        container.appendChild(staleBanner);
+    }
+
+    // 1. Render Document-Level Section
     if (docLevelItems.length > 0) {
         var docSection = document.createElement('div');
         docSection.className = 'doc-level-section';
@@ -748,7 +1911,32 @@ function renderIssues() {
         container.appendChild(docSection);
     }
 
-    // 2. Render Paragraph-Level Section if any paragraph items
+    // 2. Render Pending Full-Document Validation Section
+    if (pendingValidationItems.length > 0) {
+        var pendingSection = document.createElement('div');
+        pendingSection.className = 'pending-validation-section';
+        pendingSection.id = 'pending-validation-section';
+        pendingSection.innerHTML =
+            '<div class="section-badge-header pending-header">' +
+                '<span class="section-title">⏳ Pending Full-Document Validation</span>' +
+                '<span class="section-subtitle">' + pendingValidationItems.length + ' citation' + (pendingValidationItems.length > 1 ? 's' : '') + '</span>' +
+            '</div>' +
+            '<div class="pending-banner-msg">' +
+                'ℹ️ Reference matching requires full-document analysis. References located outside the current selection will be evaluated during full-document analysis.' +
+            '</div>';
+
+        pendingValidationItems.forEach(function(item) {
+            pendingSection.appendChild(createIssueCard(item.issue, item.index, false));
+        });
+        container.appendChild(pendingSection);
+    } else if (currentAnalysisScope === 'selection' && (selectedCategory === 'all' || selectedCategory === 'references') && selectedStatus === 'active') {
+        var infoNotice = document.createElement('div');
+        infoNotice.className = 'selection-scope-notice';
+        infoNotice.innerHTML = 'ℹ️ Reference matching requires full-document analysis.';
+        container.appendChild(infoNotice);
+    }
+
+    // 3. Render Paragraph-Level Section
     if (paraLevelItems.length > 0) {
         var paraSection = document.createElement('div');
         paraSection.className = 'para-level-section';
@@ -760,24 +1948,67 @@ function renderIssues() {
         container.appendChild(paraSection);
     }
 
-    var activeTotal = currentIssues.filter(function(i) { return !i.dismissed; }).length;
-    if (activeTotal > 0) {
-        var statusMsg = 'Showing ' + visibleCount + ' of ' + activeTotal + ' issues.';
-        if (manualCount > 0) statusMsg += ' (' + manualCount + ' need manual review)';
+    if (visibleCount > 0) {
+        var statusMsg = 'Showing ' + visibleCount + ' issue' + (visibleCount === 1 ? '' : 's');
+        if (selectedCategory !== 'all') {
+            var catDisplayMap = {
+                spelling: 'Spelling',
+                grammar: 'Grammar',
+                punctuation: 'Punctuation',
+                style: 'Style',
+                formatting: 'Formatting',
+                references: 'Citations / References',
+                other: 'Other'
+            };
+            statusMsg += ' in ' + (catDisplayMap[selectedCategory] || selectedCategory);
+        }
+        if (selectedStatus !== 'active') {
+            var statDisplayMap = {
+                pending_validation: 'Pending Validation',
+                needs_review: 'Review Required',
+                resolved: 'Resolved',
+                dismissed: 'Dismissed',
+                all: 'All'
+            };
+            statusMsg += ' (' + (statDisplayMap[selectedStatus] || selectedStatus) + ')';
+        }
+        if (searchKeyword) statusMsg += ' matching "' + searchKeyword + '"';
+        if (manualCount > 0) statusMsg += ' • ' + manualCount + ' manual review';
         setStatus(statusMsg);
     }
 
-    if (visibleCount === 0 && activeTotal > 0) {
+    if (visibleCount === 0 && allIssues.length > 0) {
+        if (searchKeyword) {
+            container.innerHTML =
+                '<div class="empty-state">' +
+                    '<div class="empty-state-icon">🔍</div>' +
+                    '<p>No findings matching "<strong>' + escHtml(searchKeyword) + '</strong>".</p>' +
+                    '<button class="btn-ghost" style="margin-top:8px;font-size:0.75rem;" onclick="clearSearchFilter()">Clear Search</button>' +
+                '</div>';
+        } else if (activeIssues.length === 0 && selectedStatus === 'active') {
+            container.innerHTML =
+                '<div class="empty-state">' +
+                    '<div class="empty-state-icon">🎉</div>' +
+                    '<p>All issues resolved or dismissed.</p>' +
+                '</div>';
+        } else {
+            var catName = selectedCategory === 'all' ? 'All Categories' : selectedCategory;
+            var statName = selectedStatus.replace('_', ' ');
+            container.innerHTML =
+                '<div class="empty-state">' +
+                    '<div class="empty-state-icon">🔍</div>' +
+                    '<p>No issues found for <strong>' + escHtml(catName) + '</strong> with status <strong>' + escHtml(statName) + '</strong>.</p>' +
+                    '<button class="btn-ghost" style="margin-top:8px;font-size:0.75rem;" onclick="selectCategoryFilter(\'all\'); selectStatusFilter(\'active\');">Show All Active Issues</button>' +
+                '</div>';
+        }
+    } else if (allIssues.length === 0) {
         container.innerHTML =
-            '<div class="empty-state">' +
-                '<div class="empty-state-icon">🎉</div>' +
-                '<p>No issues match the selected filters.</p>' +
-            '</div>';
-    } else if (activeTotal === 0 && currentIssues.length > 0) {
-        container.innerHTML =
-            '<div class="empty-state">' +
-                '<div class="empty-state-icon">🎉</div>' +
-                '<p>All issues resolved or dismissed.</p>' +
+            '<div class="empty-state" id="initial-empty-state">' +
+                '<div class="empty-state-aura">' +
+                    '<div class="empty-state-icon">📋</div>' +
+                '</div>' +
+                '<h3>Ready to Copyedit</h3>' +
+                '<p>Open your manuscript in Word, select a style profile, then click <strong>Analyze Document</strong> or select paragraphs to verify.</p>' +
             '</div>';
     }
 }
@@ -830,7 +2061,7 @@ async function syncSelectionToCard() {
         await Word.run(async function(context) {
             var selection  = context.document.getSelection();
             var paragraphs = context.document.body.paragraphs;
-            paragraphs.load('items');
+            paragraphs.load('text');
             selection.load('text');
             await context.sync();
 
@@ -976,7 +2207,7 @@ async function navigateToIssue(index) {
     try {
         await Word.run(async function(context) {
             var paragraphs = context.document.body.paragraphs;
-            paragraphs.load('items');
+            paragraphs.load('text');
             await context.sync();
             var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
             if (idx < 0 || idx >= paragraphs.items.length) return;
@@ -1025,13 +2256,13 @@ async function navigateToIssue(index) {
 }
 
 // ── Apply Fix ────────────────────────────────────────────
-async function applyFix(index) {
-    var issue = currentIssues[index];
+async function applyFixByKey(key, index) {
+    var issue = canonicalIssueStore.getIssue(key) || (index !== undefined ? currentIssues[index] : null);
     if (!issue || !issue.corrected) return;
     try {
         await Word.run(async function(context) {
             var paragraphs = context.document.body.paragraphs;
-            paragraphs.load('items');
+            paragraphs.load('text');
             await context.sync();
             var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
             if (idx < 0 || idx >= paragraphs.items.length) return;
@@ -1042,11 +2273,10 @@ async function applyFix(index) {
             // Verify existence before applying
             if (issue.original && !para.text.includes(issue.original)) {
                 setStatus('Issue no longer exists in the document.');
-                removeIssueCard(index);
                 return;
             }
 
-            if (issue.original.length > 250) {
+            if (issue.original && issue.original.length > 250) {
                 para.insertText(issue.corrected, Word.InsertLocation.replace);
                 para.font.highlightColor = null;
             } else {
@@ -1054,8 +2284,7 @@ async function applyFix(index) {
                 if (exactRange) {
                     exactRange.insertText(issue.corrected, Word.InsertLocation.replace);
                     exactRange.font.highlightColor = null;
-                } else {
-                    // Fallback: replace using JS replace and clear highlight
+                } else if (issue.original) {
                     var pText = para.text;
                     if (pText.includes(issue.original)) {
                         var newText = pText.replace(issue.original, issue.corrected);
@@ -1070,52 +2299,32 @@ async function applyFix(index) {
             }
             await context.sync();
         });
-        issue.dismissed = true;
+
+        canonicalIssueStore.setIssueStatus(key, 'resolved', { resolved_by: 'fix_applied' });
+        if (docValidationStatus === 'validated') {
+            docValidationStatus = 'stale';
+        }
         logAudit(issue, 'ACCEPTED', issue.corrected);
-        removeIssueCard(index);
-        updateSummaryBar(currentIssues.filter(function(i) { return !i.dismissed; }));
+        syncIssuesFromStore();
     } catch(e) {
         console.error(e);
         setStatus('Error applying fix: ' + e.message);
     }
 }
 
-// ── Ignore Fix ───────────────────────────────────────────
+async function applyFix(index) {
+    var issue = currentIssues[index];
+    if (!issue) return;
+    var key = issue.canonicalKey || canonicalIssueStore.getIssueKey(issue);
+    await applyFixByKey(key, index);
+}
+
+// ── Ignore / Dismiss Fix ─────────────────────────────────
 function ignoreFix(index) {
     var issue = currentIssues[index];
     if (!issue) return;
-    issue.dismissed = true;
-    var uid = getIssueUid(issue);
-    dismissedIssueIds.add(uid);
-    if (issue.is_document_level || (issue.para_index !== undefined && issue.para_index < 0)) {
-        dismissedDocRules.add(issue.rule_id);
-    }
-    var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
-    if (idx !== undefined && idx >= 0) {
-        Word.run(async function(context) {
-            var paragraphs = context.document.body.paragraphs;
-            paragraphs.load('items');
-            await context.sync();
-            if (idx >= paragraphs.items.length) return;
-            var para = paragraphs.items[idx];
-            if (issue.original && issue.original.length > 250) {
-                para.font.highlightColor = null;
-            } else if (issue.original) {
-                var sr = para.search(issue.original, { matchCase: true });
-                sr.load('items');
-                await context.sync();
-                if (sr.items.length > 0) {
-                    for (var j = 0; j < sr.items.length; j++) sr.items[j].font.highlightColor = null;
-                } else {
-                    para.font.highlightColor = null;
-                }
-            }
-            await context.sync();
-        }).catch(console.error);
-    }
-    logAudit(issue, 'IGNORED', '');
-    removeIssueCard(index);
-    updateSummaryBar(currentIssues.filter(function(i) { return !i.dismissed; }));
+    var key = issue.canonicalKey || canonicalIssueStore.getIssueKey(issue);
+    dismissIssueByKey(key);
 }
 
 // ── Edit Fix ─────────────────────────────────────────────
@@ -1125,7 +2334,6 @@ function editFix(index) {
     var preview = document.getElementById('preview-' + index);
     if (!preview) return;
 
-    // Store original HTML so Cancel can restore it
     var originalHtml = preview.innerHTML;
 
     preview.innerHTML =
@@ -1163,15 +2371,19 @@ function saveEdit(index) {
 
 // ── Accept All (Batched) ──────────────────────────────────
 async function acceptAll() {
-    // Collect only fixable issues (those with a corrected value)
+    var all = canonicalIssueStore.getAllIssues();
     var fixable = [];
-    for (var i = 0; i < currentIssues.length; i++) {
-        if (!currentIssues[i].dismissed && currentIssues[i].corrected && document.getElementById('issue-' + i)) {
-            fixable.push({ index: i, issue: currentIssues[i] });
+    all.forEach(function(iss, i) {
+        var status = iss.status || (iss.dismissed ? 'dismissed' : (iss.resolved ? 'resolved' : 'active'));
+        if (status !== 'resolved' && status !== 'dismissed' && iss.corrected) {
+            fixable.push({ key: iss.canonicalKey || canonicalIssueStore.getIssueKey(iss), issue: iss });
         }
-    }
+    });
 
-    var manualOnly = currentIssues.filter(function(iss) { return !iss.dismissed && !iss.corrected; }).length;
+    var manualOnly = all.filter(function(iss) {
+        var status = iss.status || (iss.dismissed ? 'dismissed' : (iss.resolved ? 'resolved' : 'active'));
+        return status !== 'resolved' && status !== 'dismissed' && !iss.corrected;
+    }).length;
 
     if (fixable.length === 0) {
         setStatus('No auto-fixable issues remaining.');
@@ -1182,13 +2394,11 @@ async function acceptAll() {
     showLoader('Applying ' + fixable.length + ' fix(es)…');
 
     try {
-        // ── Single Word.run batch — one round trip for all fixes ──────────
         await Word.run(async function(context) {
             var paragraphs = context.document.body.paragraphs;
-            paragraphs.load('items');
+            paragraphs.load('text');
             await context.sync();
 
-            // Group fixes by paragraph index (apply multiple fixes per para)
             var byPara = {};
             fixable.forEach(function(f) {
                 var pidx = f.issue.global_para_index !== undefined ? f.issue.global_para_index : f.issue.para_index;
@@ -1196,26 +2406,24 @@ async function acceptAll() {
                 byPara[pidx].push(f);
             });
 
-            var total    = fixable.length;
-            var applied  = 0;
+            var total = fixable.length;
+            var applied = 0;
 
             for (var pidx in byPara) {
                 pidx = parseInt(pidx, 10);
                 if (pidx < 0 || pidx >= paragraphs.items.length) continue;
-                var para  = paragraphs.items[pidx];
+                var para = paragraphs.items[pidx];
                 var fixes = byPara[pidx];
                 para.load('text');
                 await context.sync();
 
                 for (var k = 0; k < fixes.length; k++) {
                     var issue = fixes[k].issue;
-                    if (issue.original && !para.text.includes(issue.original)) {
-                        continue;
-                    }
+                    if (issue.original && !para.text.includes(issue.original)) continue;
                     applied++;
                     showLoader('Applying fix ' + applied + ' of ' + total + '…');
 
-                    if (issue.original.length > 250) {
+                    if (issue.original && issue.original.length > 250) {
                         para.insertText(issue.corrected, Word.InsertLocation.replace);
                         para.font.highlightColor = null;
                     } else {
@@ -1227,19 +2435,20 @@ async function acceptAll() {
                     }
                 }
             }
-
             await context.sync();
         });
 
-        // Log audit + remove cards for all fixed issues
         fixable.forEach(function(f) {
-            f.issue.dismissed = true;
+            canonicalIssueStore.setIssueStatus(f.key, 'resolved', { resolved_by: 'batch_accept' });
             logAudit(f.issue, 'ACCEPTED', f.issue.corrected);
-            removeIssueCard(f.index);
         });
-        updateSummaryBar(currentIssues.filter(function(i) { return !i.dismissed; }));
+
+        if (docValidationStatus === 'validated') {
+            docValidationStatus = 'stale';
+        }
 
         hideLoader();
+        syncIssuesFromStore();
 
         var summaryParts = ['✅ ' + fixable.length + ' fix(es) applied.'];
         if (manualOnly > 0) summaryParts.push(manualOnly + ' issue(s) require manual review.');
@@ -1308,19 +2517,42 @@ function escAttr(str) {
 }
 
 function logAudit(issue, action, appliedText) {
+    if (!issue) return;
     fetch(API_BASE + '/audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-            rule_id:   issue.rule_id,
-            action:    action,
-            original:  issue.original,
-            suggested: issue.corrected,
-            applied:   appliedText
+            rule_id:   issue.rule_id || 'UNKNOWN',
+            action:    action || 'UNKNOWN',
+            original:  issue.original || '',
+            suggested: issue.corrected || '',
+            applied:   appliedText || ''
         })
     }).catch(console.error);
 }
 
-// Global scope mapping for inline onchange attributes
+// Global scope mapping for inline onchange attributes & test harnesses
 window.setProfile = setProfile;
 window.setLanguage = setLanguage;
+window.computeSafeBatches = computeSafeBatches;
+window.analyzeEntireDocument = analyzeEntireDocument;
+window.analyzeSelection = analyzeSelection;
+window.analyzeDocument = analyzeEntireDocument;
+window.updateBatchProgress = updateBatchProgress;
+window.hideBatchProgress = hideBatchProgress;
+window.sendBatchWithRetry = sendBatchWithRetry;
+window.resolveIssueByKey = resolveIssueByKey;
+window.dismissIssueByKey = dismissIssueByKey;
+window.reopenIssueByKey = reopenIssueByKey;
+window.resolveIssue = resolveIssue;
+window.dismissIssue = dismissIssue;
+window.applyFixByKey = applyFixByKey;
+window.applyFix = applyFix;
+window.ignoreFix = ignoreFix;
+window.acceptAll = acceptAll;
+window.syncIssuesFromStore = syncIssuesFromStore;
+window.updateCategoryCounts = updateCategoryCounts;
+window.updateSummaryBar = updateSummaryBar;
+window.canonicalIssueStore = canonicalIssueStore;
+window.issueStore = canonicalIssueStore;
+

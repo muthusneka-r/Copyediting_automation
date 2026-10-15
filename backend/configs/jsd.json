@@ -1,4 +1,7 @@
 {
+  "journal_name": "Journal of Surgical Dermatology",
+  "journal_code": "JSD",
+  "display_name": "Journal of Surgical Dermatology (JSD)",
   "publisher": "JSD Journal",
   "version": "1.0",
   "extends": "sage_india.json",
@@ -37,6 +40,15 @@
       "auto_fix": false,
       "description": "JSD style requires centuries to be written as words (e.g. 'nineteenth century' not '19th century').",
       "pattern": "\\b(\\d{1,2})(?:th|st|nd|rd)\\s+(century|centuries)\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "AQ_SENSITIVE_TERMINOLOGY",
+      "category": "Author Query",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Terms such as 'developing countries', 'developmental economies' and 'developed countries' should be queried as per World Bank and SAGE style guidelines.",
+      "pattern": "\\b(developing countries|developmental economies|developed countries)\\b",
       "replacement": ""
     }
   ]

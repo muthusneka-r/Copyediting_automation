@@ -1,4 +1,7 @@
 {
+  "journal_name": "Journal of Surgical Dermatology",
+  "journal_code": "JSD",
+  "display_name": "Journal of Surgical Dermatology (JSD)",
   "publisher": "JSD Journal",
   "language_variant": "en-GB-oxford",
   "version": "2.0",
@@ -22,6 +25,7 @@
   },
   "numbers_1_9_spelled_out": true,
   "centuries_spelled_out": true,
+  "check_title_acronyms": true,
   "tagging_standard": "JSD_MANUAL_TAGGING_LIST",
   "back_matter_declarations": [],
   "checkers": [
@@ -33,6 +37,7 @@
     "accessibility",
     "references",
     "style_conventions",
+    "copy_editing",
     "jsd_tagging",
     "formatting"
   ]

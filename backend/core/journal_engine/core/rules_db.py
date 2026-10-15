@@ -27,7 +27,33 @@ class ProfileDB:
     def load_profile(profile_name: str) -> Dict[str, Any]:
         """Loads a publisher profile JSON configuration."""
         configs_dir = os.path.join(get_configs_dir(), "profiles")
-        profile_path = os.path.join(configs_dir, profile_name)
+        
+        # Support common display names and aliases for supported profiles
+        # Note: 'Journal of Education for Sustainable Development' is an independent Sage journal
+        # and must NOT resolve to 'jsd.json' (Journal of Surgical Dermatology).
+        alias_map = {
+            "jsd": "jsd.json",
+            "journal_of_surgical_dermatology": "jsd.json",
+            "journal of surgical dermatology": "jsd.json",
+            "journal of surgical dermatology (jsd)": "jsd.json",
+            "journal of education for sustainable development": "sage_india.json",
+            "journal of sustainable development": "sage_india.json",
+            "jesd": "sage_india.json",
+            "sage_india": "sage_india.json",
+            "sage india": "sage_india.json",
+            "si": "sage_india.json",
+            "unisc": "unisc_risepoint.json",
+            "unisc_risepoint": "unisc_risepoint.json",
+        }
+        clean_name = (profile_name or "").strip().lower()
+        if clean_name in alias_map:
+            resolved_filename = alias_map[clean_name]
+        elif not clean_name.endswith(".json"):
+            resolved_filename = f"{clean_name}.json"
+        else:
+            resolved_filename = profile_name
+
+        profile_path = os.path.join(configs_dir, resolved_filename)
         
         if not os.path.exists(profile_path):
             profile_path = os.path.join(configs_dir, "sage_india.json")

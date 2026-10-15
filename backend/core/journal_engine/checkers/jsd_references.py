@@ -242,14 +242,17 @@ def parse_jsd_reference_entry(ref_text: str, idx: int = 0) -> Dict[str, Any]:
     year = ""
     authors: List[str] = []
     has_year = bool(y_match)
+    year_start_idx = None
 
     if y_match:
         year = y_match.group(1)
+        year_start_idx = y_match.start()
         author_part = cleaned[:y_match.start()].strip()
     else:
         # Fallback if year lacks parentheses
         fallback_y = re.search(r'\b(19\d{2}|20\d{2})\b', cleaned)
         year = fallback_y.group(1) if fallback_y else ""
+        year_start_idx = fallback_y.start() if fallback_y else None
         author_part = cleaned[:fallback_y.start()].strip() if fallback_y else cleaned
 
     # Parse authors
@@ -284,6 +287,7 @@ def parse_jsd_reference_entry(ref_text: str, idx: int = 0) -> Dict[str, Any]:
         "has_year_in_parens": has_year,
         "uses_spelled_and": uses_spelled_and,
         "sort_key": sort_key,
+        "year_start_idx": year_start_idx,
     }
 
 
@@ -322,35 +326,76 @@ def check_jsd_reference_ordering(parsed_refs: List[Dict[str, Any]]) -> List[Dict
     return issues
 
 
+ORGANIZATION_ALIASES: Dict[str, List[str]] = {
+    "unesco": ["unesco", "united nations educational, scientific and cultural organization", "united nations educational"],
+    "who": ["who", "world health organization"],
+    "cdc": ["cdc", "centers for disease control and prevention", "centers for disease control"],
+    "unicef": ["unicef", "united nations children's fund", "united nations children"],
+    "fda": ["fda", "food and drug administration"],
+    "nih": ["nih", "national institutes of health"],
+    "oecd": ["oecd", "organisation for economic co-operation and development", "organization for economic co-operation and development"],
+    "wto": ["wto", "world trade organization"],
+    "world bank": ["world bank", "international bank for reconstruction and development"],
+    "imf": ["imf", "international monetary fund"],
+}
+
+
 def match_jsd_citation_to_references(
     cit: Dict[str, Any],
-    references: List[Dict[str, Any]]
+    references: List[Dict[str, Any]],
+    llm_handler: Optional[Any] = None
 ) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
     """
     Evaluates in-text citation against parsed JSD reference list entries.
     Returns:
         (outcome, matched_ref_dict, details_or_correction)
-        outcomes: 'MATCHED' | 'DISCREPANCY' | 'UNMATCHED'
+        outcomes: 'MATCHED' | 'DISCREPANCY' | 'UNMATCHED' | 'AMBIGUOUS' | 'UNPARSEABLE' | 'NEEDS_REVIEW'
     """
     cit_auth = normalize_author_token(cit.get("author", ""))
     cit_year = cit.get("year", "").strip()
 
+    # Check unparseable / incomplete citation
+    if not cit_auth or not cit_year or cit.get("is_unparseable"):
+        return "UNPARSEABLE", None, None
+
+    exact_matches = []
     candidate_author_matches = []
+
+    cit_auth_lower = cit.get("author", "").strip().lower()
+    org_aliases = ORGANIZATION_ALIASES.get(cit_auth_lower, [])
 
     for ref in references:
         ref_authors = [normalize_author_token(a) for a in ref.get("authors", [])]
+        ref_raw_lower = ref.get("raw", "").lower()
         ref_year = ref.get("year", "").strip()
 
-        # Check if citation author matches any author in the reference entry
-        if any(cit_auth in ra or ra in cit_auth for ra in ref_authors):
+        # Check standard author surname match
+        author_matched = any(cit_auth in ra or ra in cit_auth for ra in ref_authors)
+
+        # Check organization acronym/variant match
+        if not author_matched and org_aliases:
+            if any(al in ra for al in org_aliases for ra in ref_authors) or any(al in ref_raw_lower for al in org_aliases):
+                author_matched = True
+
+        if author_matched:
             if cit_year and ref_year and cit_year == ref_year:
-                # Exact match!
-                return "MATCHED", ref, None
+                exact_matches.append(ref)
             else:
                 candidate_author_matches.append(ref)
 
-    # If author matched but year differed -> DISCREPANCY
+    if len(exact_matches) == 1:
+        # Exact match!
+        return "MATCHED", exact_matches[0], None
+    elif len(exact_matches) > 1:
+        # Multiple reference list entries share the exact same author surname and publication year
+        return "AMBIGUOUS", exact_matches[0], None
+
+    # If author matched but year differed
     if candidate_author_matches:
+        candidate_years = {r.get("year", "").strip() for r in candidate_author_matches if r.get("year")}
+        if len(candidate_years) > 1:
+            # Uncertain / ambiguous which year was intended
+            return "AMBIGUOUS", candidate_author_matches[0], None
         best_ref = candidate_author_matches[0]
         correct_year = best_ref.get("year", "").strip()
         correction_suggestion = None
@@ -359,6 +404,19 @@ def match_jsd_citation_to_references(
             if cit_year in raw_cit:
                 correction_suggestion = raw_cit.replace(cit_year, correct_year)
         return "DISCREPANCY", best_ref, correction_suggestion
+
+    # If deterministic match was not found, consult Gemini if available
+    if llm_handler and hasattr(llm_handler, "match_citation_to_references") and references:
+        try:
+            gem_res = llm_handler.match_citation_to_references(cit, references)
+            from journal_engine.language.handlers import verify_gemini_citation_match
+            v_outcome, v_ref, v_details = verify_gemini_citation_match(gem_res, references, cit)
+            if v_outcome == "MATCHED":
+                return "MATCHED", v_ref, v_details
+            elif v_outcome == "NEEDS_REVIEW":
+                return "NEEDS_REVIEW", v_ref, v_details
+        except Exception:
+            pass
 
     return "UNMATCHED", None, None
 
@@ -369,6 +427,7 @@ def validate_jsd_document_references(
     completeness: str = "complete",
     bib_status: str = "detected",
     is_selection: bool = False,
+    llm_handler: Optional[Any] = None
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """
     Validates complete or multi-batch JSD manuscript references and citations.
@@ -416,6 +475,17 @@ def validate_jsd_document_references(
 
         # Check APA 7 ampersand rule in reference author list
         if ref_entry["uses_spelled_and"]:
+            corrected_ref = None
+            if ref_entry.get("year_start_idx") is not None:
+                year_start = ref_entry["year_start_idx"]
+                author_segment = ref_text[:year_start]
+                rest_segment = ref_text[year_start:]
+                # Replace ' and ' or ', and ' with ', & ' strictly in the author segment
+                corrected_author_segment = re.sub(r'(?:,\s*|\s+)and\s+', ', & ', author_segment)
+                corrected_ref = corrected_author_segment + rest_segment
+            else:
+                corrected_ref = re.sub(r'(?:,\s*|\s+)and\s+', ', & ', ref_text, count=1)
+
             issues.append({
                 "rule_id": RULE_ID_JSD_REF,
                 "category": CATEGORY_REF,
@@ -427,7 +497,7 @@ def validate_jsd_document_references(
                 "page_number": 1,
                 "para_index": idx,
                 "original": ref_text,
-                "corrected": ref_text.replace(" and ", ", & "),
+                "corrected": corrected_ref,
                 "jsd_requirement": "APA 7th Edition: In reference list entries, use an ampersand ('&') rather than 'and' before the final author.",
                 "message": (
                     "JSD Style Requirement (APA 7): Reference list entries must use an ampersand ('&') "
@@ -472,6 +542,10 @@ def validate_jsd_document_references(
         c_raw = cit.get("raw", "")
         c_page = cit.get("page_number", 1)
         c_para = cit.get("para_index", 0)
+        c_g_para = cit.get("global_para_index", c_para)
+        c_start = cit.get("start", cit.get("char_start", 0))
+        c_end = cit.get("end", cit.get("char_end", 0))
+        c_id = cit.get("citation_id")
 
         # Check for numeric citation in JSD manuscript
         if cit.get("type") == "numeric_discrepancy":
@@ -486,6 +560,10 @@ def validate_jsd_document_references(
                 "confidence": 1.0,
                 "page_number": c_page,
                 "para_index": c_para,
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
                 "original": c_raw,
                 "corrected": None,
                 "jsd_requirement": "JSD Style Requirement: In-text citations must follow Author-Date format, not bracketed numeric citations.",
@@ -509,6 +587,10 @@ def validate_jsd_document_references(
                 "confidence": 0.95,
                 "page_number": c_page,
                 "para_index": c_para,
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
                 "original": c_raw,
                 "corrected": c_raw.replace(" and ", " & "),
                 "jsd_requirement": "APA 7th Edition: In parenthetical citations, use an ampersand ('&') instead of 'and' between author names.",
@@ -531,6 +613,10 @@ def validate_jsd_document_references(
                 "confidence": 0.95,
                 "page_number": c_page,
                 "para_index": c_para,
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
                 "original": c_raw,
                 "corrected": c_raw.replace("&", "and"),
                 "jsd_requirement": "APA 7th Edition: In narrative citations, spell out 'and' instead of using an ampersand ('&') between author names.",
@@ -541,7 +627,7 @@ def validate_jsd_document_references(
             })
 
         # Match against reference list
-        outcome, matched_ref, correction = match_jsd_citation_to_references(cit, parsed_refs)
+        outcome, matched_ref, correction = match_jsd_citation_to_references(cit, parsed_refs, llm_handler=llm_handler)
 
         if outcome == "MATCHED":
             matched_count += 1
@@ -549,11 +635,35 @@ def validate_jsd_document_references(
                 cited_ref_indices.add(matched_ref["index"])
             continue
 
+        elif outcome == "NEEDS_REVIEW":
+            issues.append({
+                "rule_id": RULE_ID_JSD_REF,
+                "category": CATEGORY_REF,
+                "severity": "Warning",
+                "classification": "NEEDS_REVIEW",
+                "validation_outcome": "needs_review",
+                "is_provisional": False,
+                "confidence": 0.85,
+                "page_number": c_page,
+                "para_index": c_para,
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
+                "original": c_raw,
+                "corrected": None,
+                "jsd_requirement": "APA 7th Edition: In-text citations should be verified against reference entries where candidate matches require editorial confirmation.",
+                "message": (
+                    f"Citation '{c_raw}' on page {c_page} requires review: {correction or 'Candidate reference match requires confirmation'}."
+                ),
+            })
+
         elif outcome == "DISCREPANCY":
             discrepancy_count += 1
             if matched_ref:
                 cited_ref_indices.add(matched_ref["index"])
             ref_yr = matched_ref.get("year", "") if matched_ref else "Unknown"
+            ref_author = matched_ref.get("first_author", "Unknown") if matched_ref else "Unknown"
             cit_yr = cit.get("year", "")
             issues.append({
                 "rule_id": RULE_ID_JSD_REF,
@@ -565,35 +675,92 @@ def validate_jsd_document_references(
                 "confidence": 0.95,
                 "page_number": c_page,
                 "para_index": c_para,
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
                 "original": c_raw,
                 "corrected": correction,
                 "jsd_requirement": "APA 7th Edition Author-Date consistency: The author surname and publication year in each text citation must match the reference list entry.",
                 "message": (
                     f"JSD Citation Discrepancy: In-text citation has '{cit.get('author')} ({cit_yr})' "
-                    f"but reference list entry has '{matched_ref.get('first_author')} ({ref_yr})'."
+                    f"but reference list entry has '{ref_author} ({ref_yr})'."
+                ),
+            })
+
+        elif outcome == "AMBIGUOUS":
+            issues.append({
+                "rule_id": RULE_ID_JSD_REF,
+                "category": CATEGORY_REF,
+                "severity": "Warning",
+                "classification": "AMBIGUOUS",
+                "validation_outcome": "ambiguous",
+                "is_provisional": False,
+                "confidence": 0.85,
+                "page_number": c_page,
+                "para_index": c_para,
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
+                "original": c_raw,
+                "corrected": None,
+                "jsd_requirement": "APA 7th Edition: In-text citations must unambiguously identify a single reference list entry. When multiple works by the same author share a publication year, add disambiguating suffixes (e.g. '2020a', '2020b').",
+                "message": (
+                    f"JSD Citation Ambiguous: Citation '{c_raw}' on page {c_page} is ambiguous and matches multiple reference entries. "
+                    "Please ensure citations unambiguously identify a single reference entry."
+                ),
+            })
+
+        elif outcome == "UNPARSEABLE":
+            issues.append({
+                "rule_id": RULE_ID_JSD_REF,
+                "category": CATEGORY_REF,
+                "severity": "Warning",
+                "classification": "UNPARSEABLE",
+                "validation_outcome": "unparseable",
+                "is_provisional": False,
+                "confidence": 0.80,
+                "page_number": c_page,
+                "para_index": c_para,
+                "global_para_index": c_g_para,
+                "char_start": c_start,
+                "char_end": c_end,
+                "citation_id": c_id,
+                "original": c_raw,
+                "corrected": None,
+                "jsd_requirement": "APA 7th Edition: In-text citations must contain valid, parseable author surname and publication year.",
+                "message": (
+                    f"JSD Citation Unparseable: In-text citation '{c_raw}' on page {c_page} could not be reliably parsed into author and year components. Please verify citation format."
                 ),
             })
 
         else:
             # UNMATCHED citation
-            if completeness != "complete" or bib_status != "detected":
+            if is_selection or completeness != "complete" or bib_status != "detected":
                 provisional_count += 1
+                is_sel = is_selection or completeness == "partial"
                 issues.append({
                     "rule_id": RULE_ID_JSD_REF,
                     "category": CATEGORY_REF,
-                    "severity": "Warning",
-                    "classification": "PROVISIONAL",
-                    "validation_outcome": "provisional",
+                    "severity": "Info" if is_sel else "Warning",
+                    "classification": "PENDING_DOCUMENT_VALIDATION" if is_sel else "PROVISIONAL",
+                    "validation_outcome": "pending_document_validation" if is_sel else "provisional",
                     "is_provisional": True,
                     "confidence": 0.9,
                     "page_number": c_page,
                     "para_index": c_para,
+                    "global_para_index": c_g_para,
+                    "char_start": c_start,
+                    "char_end": c_end,
+                    "citation_id": c_id,
                     "original": c_raw,
                     "corrected": None,
                     "jsd_requirement": "JSD Pipeline Verification: Citations awaiting full document pages and reference list extraction remain provisional until document completeness is confirmed.",
                     "message": (
-                        f"JSD Citation Provisional: Citation '{c_raw}' on page {c_page} awaits "
-                        f"document-wide reference validation."
+                        f"Citation '{c_raw}' detected. Reference matching requires full-document analysis."
+                        if is_sel else
+                        f"JSD Citation Provisional: Citation '{c_raw}' on page {c_page} awaits document-wide reference validation."
                     ),
                 })
             else:
@@ -608,6 +775,10 @@ def validate_jsd_document_references(
                     "confidence": 1.0,
                     "page_number": c_page,
                     "para_index": c_para,
+                    "global_para_index": c_g_para,
+                    "char_start": c_start,
+                    "char_end": c_end,
+                    "citation_id": c_id,
                     "original": c_raw,
                     "corrected": None,
                     "jsd_requirement": "APA 7th Edition Reference Integrity: Every in-text citation must have a corresponding full entry in the references list.",

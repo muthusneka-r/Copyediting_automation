@@ -102,8 +102,8 @@ class DocumentTransformer:
                         })
                 continue
 
-            # 4. Single quotes and number conversions
-            if issue.rule_id in ("SINGLE_QUOTES", "NUMBER_SPELLING_1_9"):
+            # 4. Single quotes, number conversions, and accepted language/AI fixes
+            if issue.rule_id in ("SINGLE_QUOTES", "NUMBER_SPELLING_1_9", "LANG_GEMINI_AI"):
                 if orig in para.text:
                     replace_text_in_paragraph_runs(para, orig, corr)
                     applied_log.append({
@@ -116,9 +116,9 @@ class DocumentTransformer:
                 continue
 
             # 5. JSD Tagging Generation
-            if issue.rule_id.startswith("TAG_"):
+            if issue.rule_id.startswith("TAG_") or issue.rule_id == "JSD_ARTICLE_STRUCTURE_TAGGING_001":
                 # Structural prefix/suffix tags:
-                # e.g. <AType>, <AT>, <Auth>, <Affl>, <Corresp>, <Abs>...</Abs>, <Level A>, <Ref>, <Ack>
+                # e.g. <AType>, <AT>, <Auth>, <Affl>, <Corresp>, <Abs>...</Abs>, <ES>...</ES>, <Epigraph>, <Level A>, <Ref>, <Ack>, <BQ>...</BQ>
                 tag_match = re.match(r'^(<[A-Za-z0-9\s]+>)', corr)
                 if tag_match:
                     tag_prefix = tag_match.group(1)
@@ -132,7 +132,7 @@ class DocumentTransformer:
                             para.runs.append(Run(text=f"{tag_prefix}{para.text}"))
                         para.text = "".join(r.text for r in para.runs)
 
-                    # Check for closing tag (e.g. </Abs> or </BQ>)
+                    # Check for closing tag (e.g. </Abs>, </BQ>, </ES>, or <Epigraph>)
                     end_tag_match = re.search(r'(</[A-Za-z0-9\s]+>)$', corr)
                     if end_tag_match:
                         end_tag = end_tag_match.group(1)
@@ -140,6 +140,19 @@ class DocumentTransformer:
                             target_run = next((r for r in reversed(para.runs) if r.text.strip()), para.runs[-1])
                             target_run.text = f"{target_run.text}{end_tag}"
                             para.text = "".join(r.text for r in para.runs)
+                    elif corr.endswith("<Epigraph>") and corr.count("<Epigraph>") >= 2:
+                        end_tag = "<Epigraph>"
+                        if not para.text.endswith(end_tag) or para.text == tag_prefix:
+                            target_run = next((r for r in reversed(para.runs) if r.text.strip()), para.runs[-1])
+                            target_run.text = f"{target_run.text}{end_tag}"
+                            para.text = "".join(r.text for r in para.runs)
+
+                    # Deduplicate nested or repeated tags if present
+                    if tag_prefix == "<BQ>":
+                        while "<BQ><BQ>" in para.text:
+                            replace_text_in_paragraph_runs(para, "<BQ><BQ>", "<BQ>")
+                        while "</BQ></BQ>" in para.text:
+                            replace_text_in_paragraph_runs(para, "</BQ></BQ>", "</BQ>")
 
                     applied_log.append({
                         "rule_id": issue.rule_id,
@@ -165,6 +178,8 @@ class DocumentTransformer:
 
         for idx, p in enumerate(dom.raw_paragraphs):
             text = p.text.strip()
+            if "<BQ>" in text or "</BQ>" in text:
+                continue
             # Match quotes in paragraph (straight or curly)
             for m in re.finditer(r'(?:["“]([^"”]+)["”]|[\'‘]([^\'’]+)[\'’])', text):
                 quote_text = m.group(1) or m.group(2)
@@ -180,3 +195,6 @@ class DocumentTransformer:
                     })
 
         return applied
+    
+    # Class alias for convenient invocation
+    apply_transformations = apply_editorial_transformations

@@ -14,5 +14,6 @@
         "api"
       ]
     }
-  ]
+  ],
+  "reportMissingTypeStubs": "none"
 }

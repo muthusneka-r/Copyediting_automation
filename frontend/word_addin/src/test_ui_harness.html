@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8" />
+    <title>Word Add-in UI Interactive Test Harness</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="taskpane.css?v=16" />
+    <style>
+        #test-controls {
+            background: #1e293b;
+            color: #f8fafc;
+            padding: 12px;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            border-bottom: 2px solid #3b82f6;
+            margin-bottom: 10px;
+            overflow-x: hidden;
+            word-break: break-word;
+        }
+        #test-controls h3 { margin: 0 0 8px 0; font-size: 14px; color: #60a5fa; }
+        .test-btn {
+            background: #3b82f6;
+            color: white;
+            border: none;
+            padding: 6px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-right: 4px;
+            margin-bottom: 6px;
+            font-size: 11px;
+            font-weight: 500;
+            max-width: 100%;
+            white-space: normal;
+        }
+        .test-btn:hover { background: #2563eb; }
+        .test-btn.active { background: #10b981; }
+        #selection-status {
+            margin-top: 6px;
+            font-size: 12px;
+            color: #94a3b8;
+        }
+        #ui-test-results {
+            margin-top: 8px;
+            padding: 8px;
+            background: #0f172a;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 11px;
+            color: #38bdf8;
+            max-height: 100px;
+            overflow-y: auto;
+        }
+    </style>
+    <!-- Office & Word Mock Runtime -->
+    <script>
+        var mockBodyParagraphs = [
+            { text: "Title: Clinical Innovations in Sustainable Healthcare and Surgery", ooxml: "" },
+            { text: "First section discusses education and sustainability frameworks (UNESCO, 2020) in clinical settings.", ooxml: "" },
+            { text: "All authors declare no conflict of interest.", ooxml: "" },
+            { text: "Institutional ethical clearance was approved by the board.", ooxml: "" },
+            { text: "Second section describes methodology and clinical protocols (Smith, 2021) observed during trials.", ooxml: "" },
+            { text: "Patient cohorts were divided into 3 equal groups of thirty individuals.", ooxml: "" },
+            { text: "Statistical significance was evaluated with p-values under zero point zero five.", ooxml: "" },
+            { text: "Long-term follow-up was maintained for twelve months.", ooxml: "" },
+            { text: "Discussion: The findings align with existing literature.", ooxml: "" },
+            { text: "Conclusions and future recommendations for surgical practice.", ooxml: "" },
+            { text: "References", ooxml: "" },
+            { text: "Smith, J. (2021). Dermatological research and protocols. Journal of Surgical Dermatology, 5(2), 101-110.", ooxml: "" }
+        ];
+
+        var currentSelectedIndices = [1]; // Default to selection A (UNESCO)
+
+        function getMockSelectedParagraphs() {
+            return currentSelectedIndices.map(function(idx) {
+                return {
+                    text: mockBodyParagraphs[idx].text,
+                    getOoxml: function() { return { value: "<w:p xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:r><w:t>" + mockBodyParagraphs[idx].text + "</w:t></w:r></w:p>" }; },
+                    load: function() {},
+                    font: {},
+                    search: function() { return { load: function() {}, items: [] }; }
+                };
+            });
+        }
+
+        function getMockAllParagraphs() {
+            return mockBodyParagraphs.map(function(p, idx) {
+                return {
+                    text: p.text,
+                    getOoxml: function() { return { value: "<w:p xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:r><w:t>" + p.text + "</w:t></w:r></w:p>" }; },
+                    load: function() {},
+                    font: {},
+                    search: function() { return { load: function() {}, items: [] }; },
+                    select: function() { logTest("Word: Paragraph " + idx + " selected."); }
+                };
+            });
+        }
+
+        window.Office = {
+            HostType: { Word: "Word" },
+            onReady: function(cb) {
+                setTimeout(function() { cb({ host: "Word" }); }, 50);
+            }
+        };
+
+        window.Word = {
+            run: async function(batch) {
+                var context = {
+                    document: {
+                        getSelection: function() {
+                            var selParas = getMockSelectedParagraphs();
+                            return {
+                                paragraphs: {
+                                    items: selParas,
+                                    load: function() {}
+                                }
+                            };
+                        },
+                        body: {
+                            paragraphs: {
+                                items: getMockAllParagraphs(),
+                                load: function() {}
+                            }
+                        }
+                    },
+                    sync: async function() { return Promise.resolve(); }
+                };
+                return await batch(context);
+            }
+        };
+
+        function logTest(msg) {
+            var el = document.getElementById("ui-test-results");
+            if (el) {
+                el.innerText += "\n" + msg;
+                el.scrollTop = el.scrollHeight;
+            }
+            console.log(msg);
+        }
+
+        function selectSectionA() {
+            currentSelectedIndices = [1];
+            updateSelectionUI("Selection A: P[1] containing (UNESCO, 2020)");
+        }
+
+        function selectSectionB() {
+            currentSelectedIndices = [4];
+            updateSelectionUI("Selection B: P[4] containing (Smith, 2021)");
+        }
+
+        function selectSectionC() {
+            currentSelectedIndices = [10, 11];
+            updateSelectionUI("Selection C: P[10,11] References containing Smith (2021)");
+        }
+
+        function simulateDocumentEdit() {
+            mockBodyParagraphs[0].text += " [EDITED BY USER]";
+            updateSelectionUI("Document modified: Hash changed to simulate edit");
+        }
+
+        function loadMultiBatchDocument() {
+            mockBodyParagraphs = [];
+            mockBodyParagraphs.push({ text: "Introduction: Clinical Dermatology Advances and Innovations.", ooxml: "" });
+            for (var i = 1; i <= 32; i++) {
+                mockBodyParagraphs.push({
+                    text: "Paragraph " + i + ": Clinical trial methodology and empirical observations recorded during the multi-center clinical study with fifty-five patients (Smith, 2021).",
+                    ooxml: ""
+                });
+            }
+            mockBodyParagraphs.push({ text: "References", ooxml: "" });
+            mockBodyParagraphs.push({ text: "Smith, J. (2021). Dermatological research and protocols. Journal of Surgical Dermatology, 5(2), 101-110.", ooxml: "" });
+            currentSelectedIndices = [1];
+            updateSelectionUI("Loaded 35-paragraph document for multi-batch testing (2 batches expected)");
+        }
+
+        async function load7004WordManuscript() {
+            try {
+                var resp = await fetch("manuscript_paras.json");
+                var paras = await resp.json();
+                mockBodyParagraphs = paras.map(function(t) { return { text: t, ooxml: "" }; });
+                currentSelectedIndices = [3];
+                updateSelectionUI("Loaded 7,004-word manuscript (" + mockBodyParagraphs.length + " paragraphs, 8 batches expected)");
+                logTest("Loaded 7,004-word manuscript: " + mockBodyParagraphs.length + " paras, ~7,000 words.");
+            } catch (err) {
+                logTest("Error loading manuscript JSON: " + err);
+            }
+        }
+
+        window.checkMidRunDocFingerprint = function() {
+            var cleanTexts = [];
+            for (var i = 0; i < mockBodyParagraphs.length; i++) {
+                var t = (mockBodyParagraphs[i].text || '').replace(/\r/g, '').replace(/\n/g, '');
+                if (t.trim().length > 0) {
+                    cleanTexts.push(t);
+                }
+            }
+            var fullTxt = cleanTexts.join('\n');
+            return window.computeDocFingerprint ? window.computeDocFingerprint(fullTxt) : '';
+        };
+
+        function updateSelectionUI(text) {
+            var el = document.getElementById("selection-status");
+            if (el) el.innerHTML = "<strong>Active Range:</strong> " + text;
+            logTest("Switched: " + text);
+        }
+    </script>
+</head>
+
+<body>
+    <!-- ── Automated Test Harness Controls ─────────────────── -->
+    <div id="test-controls">
+        <h3>🧪 Word Add-in Regression Test Automation Bar</h3>
+        <button id="btn-select-a" class="test-btn" onclick="selectSectionA()">1. Select Section A (UNESCO)</button>
+        <button id="btn-select-b" class="test-btn" onclick="selectSectionB()">2. Select Section B (Smith)</button>
+        <button id="btn-select-c" class="test-btn" onclick="selectSectionC()">3. Select Section C (References)</button>
+        <button id="btn-edit-doc" class="test-btn" onclick="simulateDocumentEdit()">4. Edit Document</button>
+        <button id="btn-load-multi" class="test-btn" onclick="loadMultiBatchDocument()">5. Load Multi-Batch (35 Paras)</button>
+        <button id="btn-load-7004" class="test-btn" onclick="load7004WordManuscript()">6. Load 7,004-Word Manuscript (130 Paras)</button>
+        <div id="selection-status"><strong>Active Range:</strong> Selection A: P[1] containing (UNESCO, 2020)</div>
+        <div id="ui-test-results">Test harness ready.</div>
+    </div>
+
+    <!-- ── Loading Overlay ───────────────────────────────── -->
+    <div id="loading-overlay" style="display:none;">
+        <div class="loader-wrap">
+            <div class="spinner-aura"></div>
+            <div class="spinner"></div>
+            <p class="loader-text" id="loader-text">Analyzing document…</p>
+            <span class="loader-subtext">Evaluating rules & reference validation</span>
+        </div>
+    </div>
+
+    <!-- ── Header ─────────────────────────────────────────── -->
+    <header id="header">
+        <div class="header-main-row">
+            <div class="header-brand">
+                <div class="header-logo-badge">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" stroke-width="2.2"
+                            stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                </div>
+                <div class="header-title-wrap">
+                    <h1>Copyediting Engine</h1>
+                    <p id="header-profile-subtitle">Journal of Surgical Dermatology (JSD) Copyeditor</p>
+                </div>
+            </div>
+            <div class="header-actions">
+                <button id="btn-toggle-config" class="btn-icon-header" title="Toggle Configuration Drawer" onclick="toggleConfigDrawer()">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ── Collapsible Configuration Drawer ────────────────── -->
+    <div id="config-drawer" class="config-drawer">
+        <div id="profile-bar">
+            <span class="profile-label">Profile:</span>
+            <div class="profile-select-wrap">
+                <select id="profile-select" class="ms-Dropdown-select">
+                    <option value="sage_india.json">📘 SI Journal</option>
+                    <option value="jsd.json" selected>📘 Journal of Surgical Dermatology (JSD)</option>
+                    <option value="unisc_risepoint.json">🎓 UniSC / Risepoint</option>
+                </select>
+            </div>
+        </div>
+
+        <div id="lang-bar">
+            <span class="lang-label">Variant:</span>
+            <div id="lang-display" class="lang-display-readOnly">
+                🇬🇧 British
+            </div>
+        </div>
+    </div>
+
+    <!-- ── Error Type & Status Filter Panel ───────────────── -->
+    <div id="check-panel" class="filter-panel">
+        <div class="filter-header-row">
+            <div class="filter-header-left">
+                <span class="check-panel-title">Categories</span>
+            </div>
+            <div class="filter-search-wrap">
+                <svg class="search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <path d="m21 21-4.35-4.35"></path>
+                </svg>
+                <input type="text" id="filter-search-input" class="filter-search-input" placeholder="Search findings..." oninput="handleFilterSearch(this.value)">
+            </div>
+        </div>
+
+        <div class="check-grid" id="type-filter-grid">
+            <div class="check-chip active" id="chip-all" data-type="all" title="Show all active issues">
+                <div class="chip-icon-wrap icon-all">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                        <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+                        <path d="M9 12h6m-6 4h4"></path>
+                    </svg>
+                </div>
+                <span class="chip-text">All Issues</span>
+                <span class="chip-count" id="count-all">(0)</span>
+            </div>
+            <div class="check-chip" id="chip-spelling" data-type="spelling" title="Filter by Spelling errors">
+                <input type="checkbox" id="filter-spelling" checked style="display:none;">
+                <div class="chip-icon-wrap icon-spelling">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m3 15 5.5-11 5.5 11M5 11h7"></path>
+                        <path d="m16 19 2 2 4-4"></path>
+                    </svg>
+                </div>
+                <span class="chip-text">Spelling</span>
+                <span class="chip-count" id="count-spelling">(0)</span>
+            </div>
+            <div class="check-chip" id="chip-grammar" data-type="grammar" title="Filter by Grammar errors">
+                <input type="checkbox" id="filter-grammar" checked style="display:none;">
+                <div class="chip-icon-wrap icon-grammar">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+                    </svg>
+                </div>
+                <span class="chip-text">Grammar</span>
+                <span class="chip-count" id="count-grammar">(0)</span>
+            </div>
+            <div class="check-chip" id="chip-punctuation" data-type="punctuation" title="Filter by Punctuation errors">
+                <input type="checkbox" id="filter-punctuation" checked style="display:none;">
+                <div class="chip-icon-wrap icon-punctuation">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="7" r="1.5" fill="currentColor"></circle>
+                        <circle cx="12" cy="17" r="1.5" fill="currentColor"></circle>
+                        <path d="M12 12v1"></path>
+                    </svg>
+                </div>
+                <span class="chip-text">Punctuation</span>
+                <span class="chip-count" id="count-punctuation">(0)</span>
+            </div>
+            <div class="check-chip" id="chip-style" data-type="style" title="Filter by Style issues">
+                <input type="checkbox" id="filter-wording" checked style="display:none;">
+                <div class="chip-icon-wrap icon-style">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"></path>
+                    </svg>
+                </div>
+                <span class="chip-text">Style</span>
+                <span class="chip-count" id="count-style">(0)</span>
+                <span id="count-wording" style="display:none;">(0)</span>
+            </div>
+            <div class="check-chip" id="chip-formatting" data-type="formatting" title="Filter by Formatting issues">
+                <input type="checkbox" id="filter-structure" checked style="display:none;">
+                <div class="chip-icon-wrap icon-formatting">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                        <path d="M3 9h18M9 21V9"></path>
+                    </svg>
+                </div>
+                <span class="chip-text">Formatting</span>
+                <span class="chip-count" id="count-formatting">(0)</span>
+                <span id="count-structure" style="display:none;">(0)</span>
+            </div>
+            <div class="check-chip" id="chip-references" data-type="references" title="Filter by Citations and References">
+                <input type="checkbox" id="filter-references" checked style="display:none;">
+                <div class="chip-icon-wrap icon-references">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                        <path d="M8 7h8m-8 4h5"></path>
+                    </svg>
+                </div>
+                <span class="chip-text">Citations / Refs</span>
+                <span class="chip-count" id="count-references">(0)</span>
+            </div>
+            <div class="check-chip" id="chip-other" data-type="other" title="Filter by Other issues (numbers, symbols, metadata)">
+                <input type="checkbox" id="filter-numbers" checked style="display:none;">
+                <input type="checkbox" id="filter-symbols" checked style="display:none;">
+                <div class="chip-icon-wrap icon-other">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                    </svg>
+                </div>
+                <span class="chip-text">Other</span>
+                <span class="chip-count" id="count-other">(0)</span>
+                <span id="count-numbers" style="display:none;">(0)</span>
+                <span id="count-symbols" style="display:none;">(0)</span>
+            </div>
+        </div>
+
+        <!-- ── Status Filter Pills ────────────────────────── -->
+        <div class="status-filter-row">
+            <span class="status-filter-title">Status:</span>
+            <div class="status-pills-scroll">
+                <button class="status-pill active" id="status-pill-active" data-status="active">
+                    <span class="status-dot dot-active"></span>
+                    Active <span class="status-count" id="status-count-active">0</span>
+                </button>
+                <button class="status-pill" id="status-pill-pending" data-status="pending_validation">
+                    <span class="status-dot dot-pending"></span>
+                    Pending <span class="status-count" id="status-count-pending">0</span>
+                </button>
+                <button class="status-pill" id="status-pill-review" data-status="needs_review">
+                    <span class="status-dot dot-review"></span>
+                    Review <span class="status-count" id="status-count-review">0</span>
+                </button>
+                <button class="status-pill" id="status-pill-resolved" data-status="resolved">
+                    <span class="status-dot dot-resolved"></span>
+                    Resolved <span class="status-count" id="status-count-resolved">0</span>
+                </button>
+                <button class="status-pill" id="status-pill-dismissed" data-status="dismissed">
+                    <span class="status-dot dot-dismissed"></span>
+                    Dismissed <span class="status-count" id="status-count-dismissed">0</span>
+                </button>
+                <button class="status-pill" id="status-pill-all" data-status="all">
+                    <span class="status-dot dot-all"></span>
+                    All <span class="status-count" id="status-count-all">0</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── Action Bar ─────────────────────────────────────── -->
+    <div id="action-bar">
+        <button id="btn-analyze" class="btn-primary" title="Analyze the entire document with automatic paragraph chunking">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <path d="m21 21-4.35-4.35"></path>
+            </svg>
+            <span>Analyze Document</span>
+        </button>
+        <button id="btn-analyze-selection" class="btn-ghost" title="Analyze only selected paragraphs">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M14 3h1M9 21h1M14 21h1M3 9v1M3 14v1M21 9v1M21 14v1"></path>
+            </svg>
+            <span>Selection</span>
+        </button>
+        <button id="btn-accept-all" class="btn-success" disabled title="Accept all automated corrections">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6L9 17l-5-5"></path>
+            </svg>
+            <span>Accept All</span>
+        </button>
+        <button id="btn-clear" class="btn-ghost btn-clear-icon" onclick="clearAll()" title="Clear analysis findings">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6L6 18M6 6l12 12"></path>
+            </svg>
+        </button>
+    </div>
+
+    <!-- ── Progress Bar ───────────────────────────────────── -->
+    <div id="batch-progress" style="display:none;">
+        <div class="progress-bar-bg">
+            <div id="batch-progress-fill" style="width:0%;"></div>
+        </div>
+        <div id="batch-progress-text">Batch 0 of 0</div>
+    </div>
+
+    <!-- ── Status / Summary Bar ───────────────────────────── -->
+    <div id="summary-bar" style="display:none;">
+        <div class="summary-chip" id="sum-total">0 active issues</div>
+        <div class="summary-chip error" id="sum-errors">0 errors</div>
+        <div class="summary-chip warning" id="sum-warnings">0 warnings</div>
+        <div class="summary-chip pending" id="sum-pending" style="display:none;">0 pending validation</div>
+        <div class="summary-chip confirmed-missing" id="sum-confirmed-missing" style="display:none;">0 missing refs</div>
+        <div class="summary-chip review" id="sum-review" style="display:none;">0 needs review</div>
+        <div class="summary-chip resolved" id="sum-resolved" style="display:none;">0 resolved</div>
+        <div class="summary-chip dismissed" id="sum-dismissed" style="display:none;">0 dismissed</div>
+    </div>
+
+    <div id="status-message">Select checks above, then click Analyze Document.</div>
+
+    <!-- ── Issues List ───────────────────────────────────── -->
+    <div id="issues-container">
+        <!-- Initial empty state -->
+        <div class="empty-state" id="initial-empty-state">
+            <div class="empty-state-aura">
+                <div class="empty-state-icon">📋</div>
+            </div>
+            <h3>Ready to Copyedit</h3>
+            <p>Open your manuscript in Word, select a style profile, then click <strong>Analyze Document</strong> or select paragraphs to verify.</p>
+        </div>
+    </div>
+
+    <script src="taskpane.js?v=15"></script>
+</body>
+</html>

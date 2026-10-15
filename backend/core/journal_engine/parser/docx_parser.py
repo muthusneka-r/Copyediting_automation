@@ -3,7 +3,7 @@ from typing import Optional, List, Tuple
 from journal_engine.dom import DocumentDOM, Paragraph, Run
 
 
-def _parse_paragraph_revisions(p) -> Tuple[str, List[Run]]:
+def _parse_paragraph_revisions(p) -> Tuple[str, List[Run], List[int]]:
     """
     Parse paragraph to get the current/effective text and runs.
     Specifically:
@@ -150,7 +150,7 @@ class DocxParser:
 
             para = Paragraph(
                 id=f"p_{uid}",
-                style_name=p.style.name,
+                style_name=p.style.name if p.style and p.style.name else "",
                 text=text,
                 runs=runs,
                 source="body",
@@ -174,7 +174,7 @@ class DocxParser:
 
                         para = Paragraph(
                             id=pid,
-                            style_name=cp.style.name,
+                            style_name=cp.style.name if cp.style and cp.style.name else "",
                             text=text,
                             runs=runs,
                             source=source_tag,
@@ -284,14 +284,27 @@ def _write_runs_back(docx_p, dom_p: Paragraph):
     # Collect all w:r XML elements in document order (including hyperlink children)
     wr_elements = _collect_wr_elements(docx_p)
 
+    W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     dom_run_idx = 0
     for wr_el in wr_elements:
         # Wrap the raw element so we can read/write .text via python-docx
         run_obj = DocxRun(wr_el, docx_p._element)
         if run_obj.text:  # only touch runs that carry visible text
             if dom_run_idx < len(real_dom_runs):
-                run_obj.text = real_dom_runs[dom_run_idx].text
+                new_text = real_dom_runs[dom_run_idx].text
+                if run_obj.text != new_text:
+                    # Preserve any w:lastRenderedPageBreak elements if present in the run
+                    lpbs = wr_el.findall(f"{{{W_NS}}}lastRenderedPageBreak")
+                    run_obj.text = new_text
+                    if lpbs:
+                        t_el = wr_el.find(f"{{{W_NS}}}t")
+                        if t_el is not None:
+                            t_idx = list(wr_el).index(t_el)
+                            for lpb_el in lpbs:
+                                wr_el.insert(t_idx, lpb_el)
                 dom_run_idx += 1
             else:
                 # More real w:r elements than DOM runs — clear the surplus
-                run_obj.text = ""
+                if run_obj.text != "":
+                    run_obj.text = ""
+

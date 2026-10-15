@@ -12,5 +12,5 @@ class Command(BaseCommand):
         self.stdout.write("Purging expired analysis sessions...")
         count = AnalysisTracker.purge_expired_sessions()
         self.stdout.write(
-            self.style.SUCCESS(f"Successfully purged {count} expired session(s).")
+            self.style.SUCCESS(f"Successfully purged {count} expired session(s).")  # type: ignore[attr-defined]
         )

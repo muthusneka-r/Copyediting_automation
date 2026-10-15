@@ -123,7 +123,7 @@ class StructureClassifier:
                         
                         # Author name is before the parentheses or dash
                         auth_part = re.split(r'\(|-|@', line)[0].strip()
-                        if auth_part and len(auth_part.split()) <= 6:
+                        if auth_part and not re.match(r'^authors?\s*:?$', auth_part, flags=re.IGNORECASE) and len(auth_part.split()) <= 6:
                             dom.front_matter.authors.append(auth_part)
                         if aff and aff not in dom.front_matter.affiliations:
                             dom.front_matter.affiliations.append(aff)

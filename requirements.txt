@@ -1,5 +1,6 @@
 # ── Django + DRF ──────────────────────────────────────────────────────────────
 django>=4.2,<6.0
+django-stubs>=5.0.0
 djangorestframework>=3.14
 django-cors-headers>=4.0
 PyMySQL>=1.1.0
@@ -10,6 +11,7 @@ python-docx>=1.1.0
 # ── AI / NLP ──────────────────────────────────────────────────────────────────
 google-genai>=0.5.0
 language_tool_python>=2.7.1
+pyspellchecker>=0.8.0
 spacy>=3.4.0
 
 # ── Utilities ─────────────────────────────────────────────────────────────────

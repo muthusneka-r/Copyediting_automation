@@ -329,7 +329,7 @@ def test_vercel_missing_database_url_raises_improperly_configured():
     - Fail fast with ImproperlyConfigured if VERCEL=1 is set without persistent DATABASE_URL.
     """
     is_vercel = True
-    database_url = ""
+    database_url: str = ""
 
     with pytest.raises(ImproperlyConfigured) as exc_info:
         if database_url:

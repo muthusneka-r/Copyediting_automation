@@ -192,6 +192,6 @@ def test_references_missing_and_discrepancy(jsd_profile):
     
     issues = checker.check(dom, jsd_profile)
     # Jones should be missing reference
-    assert any(i.rule_id == "MISSING_REFERENCE_INFORMATION" and "Jones" in i.original for i in issues)
+    assert any((i.rule_id in ("MISSING_REFERENCE_INFORMATION", "CE_REFERENCE_INTEGRITY_001") and i.validation_outcome == "confirmed_missing") and "Jones" in i.original for i in issues)
     # Smith should be a discrepancy
-    assert any(i.rule_id == "DISCREPANCY" and "Smith" in i.original for i in issues)
+    assert any((i.rule_id in ("DISCREPANCY", "CE_REFERENCE_INTEGRITY_001") and i.validation_outcome == "discrepancy") and "Smith" in i.original for i in issues)

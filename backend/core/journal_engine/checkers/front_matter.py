@@ -43,7 +43,18 @@ class FrontMatterChecker(Checker):
                     )
                 ))
 
+        # Validate Title Acronyms (SAGE Style Guide p. 7)
+        if profile.get("check_title_acronyms", True):
+            self._check_title_acronyms(dom, profile, issues)
+
         # Validate Authors
+        if dom.front_matter.authors:
+            # Filter out any standalone heading/label (e.g. "Authors:", "Author:", "Authors")
+            dom.front_matter.authors = [
+                a for a in dom.front_matter.authors
+                if not re.match(r'^authors?\s*:?$', re.sub(r'</?[a-zA-Z]+>', '', a).strip(), flags=re.IGNORECASE)
+            ]
+
         if dom.front_matter.authors:
             corrected_authors, author_errors = validator.validate_authors(dom.front_matter.authors)
             author_idx = next((i for i, p in enumerate(dom.raw_paragraphs) if p.text == dom.front_matter.authors[0]), -1)
@@ -65,7 +76,7 @@ class FrontMatterChecker(Checker):
             if author_case_pref == "uppercase":
                 for a in dom.front_matter.authors:
                     clean_a = re.sub(r'</?[a-zA-Z]+>', '', a).strip()
-                    if clean_a and not clean_a.isupper():
+                    if clean_a and not re.match(r'^authors?\s*:?$', clean_a, flags=re.IGNORECASE) and not clean_a.isupper():
                         a_idx = next((i for i, p in enumerate(dom.raw_paragraphs) if clean_a in p.text or a in p.text), author_idx)
                         issues.append(Issue(
                             rule_id="AUTHOR_CASE_UPPER",
@@ -107,8 +118,15 @@ class FrontMatterChecker(Checker):
                     has_aff = True
             if not has_aff:
                 aff_kws = ["university", "department of", "faculty of", "school of", "college of", "institute of", "institute for", "laboratory", "hospital", "centre for", "center for", "polytechnic"]
-                for p in dom.raw_paragraphs:
+                for idx, p in enumerate(dom.raw_paragraphs):
                     p_txt = p.text.strip().lower()
+                    # Skip if this paragraph is part of acknowledgements or funding
+                    is_ack_or_funding = (
+                        any(dom.raw_paragraphs[k].text.strip().lower().startswith("acknowledgement") or "<ack>" in dom.raw_paragraphs[k].text.lower() for k in range(max(0, idx - 2), idx)) or
+                        any(fk in p_txt for fk in ["funding", "grant", "supported by", "financial support", "made possible with funding"])
+                    )
+                    if is_ack_or_funding:
+                        continue
                     if "<affl>" in p_txt or p_txt.startswith("affiliation:") or p_txt.startswith("affiliations:"):
                         has_aff = True
                         break
@@ -182,7 +200,7 @@ class FrontMatterChecker(Checker):
                             severity="Warning",
                             message=f"Affiliation for corresponding author '{corr_author}' is ambiguous across multiple affiliations. Please confirm affiliation.",
                             original=corr_raw,
-                            para_index=next((i for i, p in enumerate(dom.raw_paragraphs) if corr_raw in p.text), None),
+                            para_index=next((i for i, p in enumerate(dom.raw_paragraphs) if corr_raw in p.text), -1),
                             status="Query",
                             rule_explanation=RuleExplanation(
                                 rule_id="CORRESPONDING_AUTHOR_AFFILIATION_AMBIGUOUS",
@@ -348,3 +366,190 @@ class FrontMatterChecker(Checker):
                 ))
 
         return issues
+
+    @staticmethod
+    def _is_acronym_expanded_in_text(acronym: str, text: str) -> bool:
+        """
+        Determines whether `acronym` is expanded locally in `text`.
+        Supported patterns:
+        1. Preceding parenthetical: 'Whole-Institution Approach (WIA)' or 'Whole-institution approaches (WIAs)'
+        2. Following parenthetical: 'WIA (Whole-Institution Approach)'
+        3. Adjacent delimiter syntax: 'Whole-Institution Approach: WIA', 'WIA: Whole-Institution Approach',
+           'Whole-Institution Approach - WIA', or 'WIA - Whole-Institution Approach'.
+        Distant words whose initials happen to spell the acronym are explicitly rejected.
+        """
+        if not text or not acronym:
+            return False
+
+        clean_text = text.replace('\u201c', '"').replace('\u201d', '"').replace('\u2018', "'").replace('\u2019', "'")
+        clean_text = clean_text.replace('\u2013', '-').replace('\u2014', '-')
+
+        stop_words = {'of', 'to', 'the', 'for', 'in', 'on', 'and', 'a', 'an', 'at', 'by', 'with', 'from'}
+
+        # Determine base acronym (e.g. WIAs -> WIA, SDGs -> SDG)
+        base_acronym = acronym
+        if len(acronym) > 2 and acronym.endswith('s') and acronym[:-1].isupper():
+            base_acronym = acronym[:-1]
+        
+        k = len(base_acronym)
+        if k < 2:
+            return False
+
+        acr_pattern = re.compile(rf'\b{re.escape(base_acronym)}(?:s)?\b')
+
+        for match in acr_pattern.finditer(clean_text):
+            start, end = match.start(), match.end()
+
+            # 1. Preceding parenthetical: "Expansion (WIA)" or "Expansion [WIA]"
+            pre_text = clean_text[:start].rstrip()
+            if pre_text.endswith('(') or pre_text.endswith('['):
+                open_delim_idx = len(pre_text) - 1
+                post_text = clean_text[end:].lstrip()
+                if post_text.startswith(')') or post_text.startswith(']'):
+                    before_paren = clean_text[:open_delim_idx].rstrip()
+                    raw_words = re.findall(r'[a-zA-Z]+', before_paren)
+                    if len(raw_words) >= k:
+                        candidate_slice = raw_words[-k*2:]
+                        content_words = [w for w in candidate_slice if w.lower() not in stop_words]
+                        if len(content_words) >= k:
+                            if ''.join(w[0].upper() for w in content_words[-k:]) == base_acronym.upper():
+                                return True
+
+            # 2. Following parenthetical: "WIA (Expansion)" or "WIA [Expansion]"
+            post_match = re.match(r'^\s*[\(\[]([^\)\]]+)[\)\]]', clean_text[end:])
+            if post_match:
+                inside_paren = post_match.group(1).strip()
+                raw_words = re.findall(r'[a-zA-Z]+', inside_paren)
+                content_words = [w for w in raw_words if w.lower() not in stop_words]
+                if len(content_words) >= k:
+                    if ''.join(w[0].upper() for w in content_words[:k]) == base_acronym.upper():
+                        return True
+
+            # 3. Adjacent colon or dash expansion:
+            # 3a. Immediately preceding delimiter: "Whole-Institution Approach: WIA"
+            pre_delim_match = re.search(r'([:\-])\s*$', pre_text)
+            if pre_delim_match:
+                before_delim = pre_text[:pre_delim_match.start()].rstrip()
+                raw_words = re.findall(r'[a-zA-Z]+', before_delim)
+                if len(raw_words) >= k:
+                    candidate_slice = raw_words[-k*2:]
+                    content_words = [w for w in candidate_slice if w.lower() not in stop_words]
+                    if len(content_words) >= k:
+                        if ''.join(w[0].upper() for w in content_words[-k:]) == base_acronym.upper():
+                            return True
+
+            # 3b. Immediately following delimiter: "WIA: Whole-Institution Approach"
+            post_delim_match = re.match(r'^\s*([:\-])\s*([a-zA-Z\s\-]+)', clean_text[end:])
+            if post_delim_match:
+                after_delim = post_delim_match.group(2).strip()
+                raw_words = re.findall(r'[a-zA-Z]+', after_delim)
+                content_words = [w for w in raw_words if w.lower() not in stop_words]
+                if len(content_words) >= k:
+                    if ''.join(w[0].upper() for w in content_words[:k]) == base_acronym.upper():
+                        return True
+
+        return False
+
+    @staticmethod
+    def _is_acronym_defined_in_abstract(acronym: str, abstract: str) -> bool:
+        """
+        Verifies if an acronym is genuinely defined in the abstract per SAGE Style Guide p. 7.
+        Requires the acronym to be locally expanded in the abstract.
+        """
+        if not abstract:
+            return False
+        return FrontMatterChecker._is_acronym_expanded_in_text(acronym, abstract)
+
+    def _check_title_acronyms(self, dom: DocumentDOM, profile: Dict[str, Any], issues: List[Issue]) -> None:
+        title_text = (dom.front_matter.title or "").strip()
+        title_idx = -1
+
+        if title_text:
+            title_idx = next((i for i, p in enumerate(dom.raw_paragraphs) if title_text in p.text.strip()), -1)
+        else:
+            for i, p in enumerate(dom.raw_paragraphs):
+                s_low = (p.style_name or "").lower()
+                clean_p = p.text.strip()
+                if clean_p and ("title" in s_low or clean_p.startswith("<AT>")):
+                    title_text = re.sub(r'^<AT>\s*', '', clean_p)
+                    title_idx = i
+                    break
+
+        if not title_text:
+            return
+
+        # Skip if title is entirely uppercase (e.g. ALL CAPS style heading)
+        letters = [c for c in title_text if c.isalpha()]
+        if len(letters) > 15 and sum(1 for c in letters if c.isupper()) / len(letters) > 0.7:
+            return
+
+        # Build abstract text
+        abstract_text = (dom.front_matter.abstract or "").strip()
+        if not abstract_text:
+            abs_paras = []
+            for p in dom.raw_paragraphs:
+                clean_p = p.text.strip()
+                if "<Abs>" in clean_p or "abstract" in (p.style_name or "").lower():
+                    abs_paras.append(clean_p)
+            abstract_text = " ".join(abs_paras)
+
+        # 1. Permitted exceptions explicitly cited in SAGE Guide pp. 27-28:
+        # p. 27: DNA (better known than full term)
+        # p. 28: USA, UK, UN, WHO, NATO, UNESCO, PhD, DPhil, MSc, MA, AD, BC
+        sage_cited_permitted = {
+            "DNA", "USA", "UK", "UN", "WHO", "NATO", "UNESCO",
+            "PHD", "DPHIL", "MSC", "MA", "AD", "BC"
+        }
+        # 2. Standard conventional scholarly degree initialisms and international standards:
+        scholarly_initialisms = {
+            "BA", "BSC", "MD", "RNA", "COVID-19", "COVID", "HIV", "AIDS", "EU", "OECD"
+        }
+        # 3. Common 2-letter uppercase English words
+        common_words = {
+            "IN", "ON", "OF", "TO", "AT", "BY", "AN", "AS", "NO", "OR", "IT", "IS", "IF", "SO", "DO", "UP"
+        }
+        # 4. Roman numerals
+        roman_numerals = {
+            "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
+            "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"
+        }
+
+        permitted_set = set(sage_cited_permitted | scholarly_initialisms | common_words | roman_numerals)
+        custom_permitted = profile.get("permitted_title_acronyms", [])
+        if custom_permitted:
+            permitted_set.update(p.upper() for p in custom_permitted)
+
+        # Extract uppercase tokens >= 2 characters (e.g. WIA, ESD, WIAs)
+        raw_candidates = re.findall(r'\b[A-Z]{2,}(?:s)?\b', title_text)
+        candidates = []
+        seen_bases = set()
+        for c in raw_candidates:
+            c_base = c[:-1] if (c.endswith('s') and len(c) > 2) else c
+            if c.upper() not in permitted_set and c_base.upper() not in permitted_set and c_base.upper() not in seen_bases:
+                seen_bases.add(c_base.upper())
+                candidates.append(c)
+
+        for acronym in candidates:
+            # 1. Check if acronym is expanded locally in the title
+            if self._is_acronym_expanded_in_text(acronym, title_text):
+                continue
+            # 2. Check if acronym is defined in the abstract per SAGE p. 7
+            if self._is_acronym_defined_in_abstract(acronym, abstract_text):
+                continue
+
+            # Flag unexplained title acronym with standard SAGE author query
+            issues.append(Issue(
+                rule_id="TITLE_UNEXPANDED_ACRONYM",
+                category="Author Query",
+                severity="Warning",
+                message=f"Author: As per journal style, abbreviations and acronyms in the title ('{acronym}') should be expanded unless already defined in the abstract. Please clarify or provide the full expansion.",
+                original=acronym,
+                para_index=title_idx,
+                status="Query",
+                rule_explanation=RuleExplanation(
+                    rule_id="TITLE_UNEXPANDED_ACRONYM",
+                    description="Checks for unexplained abbreviations or acronyms in the article title.",
+                    reason="SAGE Style Guide (p. 7) specifies that abbreviations and acronyms in titles must be expanded unless defined in the abstract or explicitly permitted by journal rules."
+                )
+            ))
+

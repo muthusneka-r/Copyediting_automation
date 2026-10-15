@@ -5,6 +5,8 @@ class AnalysisDocument(models.Model):
     """
     Tracks an analyzed manuscript or text document and its version/fingerprint.
     """
+    objects = models.Manager()
+
     DOCUMENT_STATUS_CHOICES = [
         ("open", "Open / In-Progress"),
         ("finalized", "Finalized"),
@@ -30,7 +32,7 @@ class AnalysisDocument(models.Model):
         ordering = ["-updated_at"]
 
     def __str__(self):
-        return f"Document {self.document_id} ({self.file_fingerprint[:8]}) [rev {self.revision}]"
+        return f"Document {self.document_id} ({str(self.file_fingerprint)[:8]}) [rev {self.revision}]"
 
 
 class AnalysisRecord(models.Model):
@@ -38,6 +40,8 @@ class AnalysisRecord(models.Model):
     Persistent condition-level analysis record for a specific paragraph or document-wide check.
     Supports granular caching, retry tracking, and invalidation.
     """
+    objects = models.Manager()
+
     STATUS_CHOICES = [
         ("pending", "Pending"),
         ("processing", "Processing"),
@@ -55,6 +59,9 @@ class AnalysisRecord(models.Model):
         ("discrepancy", "Discrepancy"),
         ("unresolved", "Unresolved"),
         ("extra_reference", "Extra Reference"),
+        ("pending_document_validation", "Pending Document Validation"),
+        ("needs_review", "Needs Review"),
+        ("ambiguous", "Ambiguous"),
     ]
 
 
@@ -79,7 +86,7 @@ class AnalysisRecord(models.Model):
     # Execution / Lifecycle status
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="completed", db_index=True)
     # Decoupled validation semantic outcome
-    validation_outcome = models.CharField(max_length=24, choices=VALIDATION_OUTCOME_CHOICES, default="none", db_index=True)
+    validation_outcome = models.CharField(max_length=64, choices=VALIDATION_OUTCOME_CHOICES, default="none", db_index=True)
 
     # Location & Revision
     page_number = models.IntegerField(null=True, blank=True, db_index=True)

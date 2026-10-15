@@ -1,5 +1,6 @@
 import os
 import sys
+from typing import Any
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 API_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # backend/api
@@ -91,11 +92,12 @@ if database_url:
             pass
 
         query_params = parse_qs(parsed_url.query)
-        db_options = {
+        db_options: dict[str, Any] = {
             "charset": "utf8mb4",
         }
-        if "ssl" in query_params or "ssl_mode" in query_params or "ssl-mode" in query_params:
-            ssl_val = (query_params.get("ssl") or query_params.get("ssl_mode") or query_params.get("ssl-mode"))[0]
+        ssl_list = query_params.get("ssl") or query_params.get("ssl_mode") or query_params.get("ssl-mode")
+        if ssl_list:
+            ssl_val = ssl_list[0]
             if ssl_val and os.path.exists(ssl_val):
                 db_options["ssl"] = {"ca": ssl_val}
 
