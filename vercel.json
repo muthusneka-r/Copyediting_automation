@@ -57,7 +57,11 @@
     },
     {
       "src": "/manifest.xml",
-      "dest": "frontend/word_addin/manifest.xml"
+      "dest": "frontend/word_addin/manifest.prod.xml"
+    },
+    {
+      "src": "/manifest.prod.xml",
+      "dest": "frontend/word_addin/manifest.prod.xml"
     },
     {
       "src": "/config.json",
