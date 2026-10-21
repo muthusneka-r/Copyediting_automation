@@ -606,8 +606,8 @@
       "category": "Style",
       "severity": "Warning",
       "auto_fix": false,
-      "description": "Avoid ambiguous directional references ('the table below', 'the figure above', 'as shown below'). Cite specific table or figure numbers (UniSC §4.15).",
-      "pattern": "(?i)\\b(?:the\\s+(?:table|figure)\\s+(?:below|above)|(?:as\\s+shown|answers?|model\\s+answers?)\\s+(?:below|above))\\b",
+      "description": "Avoid ambiguous directional references ('the table below', 'the figure above', 'the following table', 'as shown below'). Cite specific table or figure numbers (UniSC §4.15).",
+      "pattern": "(?i)\\b(?:(?:the|in\\s+the|from\\s+the)\\s+(?:following|subsequent)\\s+(?:table|figure)|the\\s+(?:table|figure)\\s+(?:below|above)|(?:as\\s+shown|answers?|model\\s+answers?)\\s+(?:below|above))\\b",
       "replacement": ""
     },
     {
