@@ -254,6 +254,7 @@ class StructureClassifier:
                 # Route paragraph content to the active back-matter subsection
                 if current_back_subsection == "references":
                     if not p.source.startswith("table:") and not self.is_reference_heading(clean_text, style_name):
+                        p.is_reference = True
                         dom.back_matter.references.append(text_strip)
                 elif current_back_subsection == "acknowledgements" or clean_lower.startswith("acknowledgement"):
                     dom.back_matter.acknowledgements = text_strip

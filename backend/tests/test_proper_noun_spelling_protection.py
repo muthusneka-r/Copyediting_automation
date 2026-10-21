@@ -313,6 +313,115 @@ class TestProperNounSpellingProtection(unittest.TestCase):
         self.assertNotIn("organisations", flagged_originals)
         self.assertNotIn("prioritise", flagged_originals)
 
+    def test_narrative_citation_with_comma_and_multi_authors(self):
+        """
+        Narrative citations with commas before parenthesis like 'Blazek, (2015)'
+        and multi-author narrative citations like 'Mogren, Gericke, and Scherp (2018)'
+        must protect all names.
+        """
+        text = "Source: Blazek, (2015) Computational Fluid Dynamics, and Mogren, Gericke, and Scherp (2018) showed whole school approaches."
+        dom = self._make_dom([text])
+        _, results, _ = self.engine.process_document(dom, dry_run=True)
+
+        spelling_originals = {r.original for r in results if r.rule_id in ("LANG_TYPO", "LANG_SPELLING") or "MORFOLOGIK" in r.rule_id}
+        self.assertNotIn("Blazek", spelling_originals)
+        self.assertNotIn("Mogren", spelling_originals)
+        self.assertNotIn("Gericke", spelling_originals)
+        self.assertNotIn("Scherp", spelling_originals)
+
+    def test_harvard_unparenthesized_narrative_and_possessive(self):
+        """
+        Harvard unparenthesized citation 'Blazek 2015' and possessive forms like 'Patankar\'s'
+        must be protected from both spellchecker and LanguageTool.
+        """
+        text = "According to Blazek 2015, Patankar's formulation provides stability, but we recieve poor reslts."
+        dom = self._make_dom([text], references=["Patankar, S. V. (1980). Numerical Heat Transfer."])
+        _, results, _ = self.engine.process_document(dom, dry_run=True)
+
+        spelling_originals = {r.original for r in results if r.rule_id in ("LANG_TYPO", "LANG_SPELLING") or "MORFOLOGIK" in r.rule_id}
+        self.assertNotIn("Blazek", spelling_originals)
+        self.assertNotIn("Patankar", spelling_originals)
+        self.assertNotIn("Patankar's", spelling_originals)
+
+        # Genuine prose typos in that exact same paragraph MUST still be caught
+        typo_map = {r.original: r.corrected for r in results if r.rule_id == "LANG_TYPO"}
+        self.assertIn("recieve", typo_map)
+        self.assertEqual(typo_map["recieve"], "receive")
+        self.assertIn("reslts", typo_map)
+        self.assertEqual(typo_map["reslts"], "results")
+
+    def test_dynamic_synthetic_names_not_hardcoded(self):
+        """
+        Generates completely synthetic author surnames that have never appeared in any dictionary
+        and confirms they are protected via document context while adjacent prose typos are detected.
+        """
+        synthetic_authors = ["Zylkofski", "Qwertynov", "Vandermerwe", "Brostokovich"]
+        para1 = f"In recent work by ({synthetic_authors[0]} & {synthetic_authors[1]}, 2024), we recieve important insights."
+        para2 = f"Furthermore, {synthetic_authors[2]} (2023) and {synthetic_authors[3]}'s model had accomodate issues."
+        ref_entry = f"{synthetic_authors[0]}, A. and {synthetic_authors[1]}, B. (2024). Advanced methods."
+
+        dom = self._make_dom([para1, para2], references=[ref_entry])
+        _, results, _ = self.engine.process_document(dom, dry_run=True)
+
+        flagged_originals = {r.original for r in results if r.rule_id in ("LANG_TYPO", "LANG_SPELLING") or "MORFOLOGIK" in r.rule_id}
+        for name in synthetic_authors:
+            self.assertNotIn(name, flagged_originals)
+            self.assertNotIn(f"{name}'s", flagged_originals)
+
+        # Genuine prose typos MUST still be caught
+        typos_found = {r.original for r in results if r.rule_id == "LANG_TYPO"}
+        self.assertIn("recieve", typos_found)
+        self.assertIn("accomodate", typos_found)
+
+    def test_batch_analysis_with_full_text_via_api(self):
+        """
+        End-to-end regression test: Word add-in calls /analyze with a single batch (is_batch=True)
+        and passes the full manuscript in full_text. References in full_text must protect author
+        names in Batch 1, while genuine typos in Batch 1 are detected.
+        """
+        import django
+        os.environ.setdefault("DJANGO_SETTINGS_MODULE", "journal_api.settings")
+        django.setup()
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        batch_text = "According to Blazek (2015), the scheme is robust. Also, Mogren, Gericke, and Scherp (2018) investigated WIA. We recieve good reslts."
+        full_text = batch_text + "\n\nReferences\nBlazek, J 2015, Computational fluid dynamics...\nMogren, A., Gericke, N., and Scherp, H.-Å. (2018). Whole school approaches."
+
+        resp = client.post("/analyze", {
+            "text": batch_text,
+            "full_text": full_text,
+            "target_language": "en-AU",
+            "config": "unisc_risepoint.json",
+            "is_batch": True,
+            "batch_index": 0,
+            "total_batches": 2,
+            "session_id": "test_batch_proper_noun_session"
+        }, format="json")
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        issues = data if isinstance(data, list) else data.get("issues", [])
+
+        # Proper nouns MUST NOT be flagged as typos or Morfologik spelling errors
+        spelling_issues = [
+            iss for iss in issues
+            if iss.get("rule_id") == "LANG_TYPO" or "MORFOLOGIK" in iss.get("rule_id", "")
+        ]
+        spelling_originals = {iss.get("original") for iss in spelling_issues}
+        self.assertNotIn("Blazek", spelling_originals)
+        self.assertNotIn("Mogren", spelling_originals)
+        self.assertNotIn("Gericke", spelling_originals)
+        self.assertNotIn("Scherp", spelling_originals)
+
+        # Genuine typos MUST be flagged
+        typo_map = {iss.get("original"): iss.get("corrected") for iss in issues if iss.get("rule_id") == "LANG_TYPO"}
+        self.assertIn("recieve", typo_map)
+        self.assertEqual(typo_map["recieve"], "receive")
+        self.assertIn("reslts", typo_map)
+        self.assertEqual(typo_map["reslts"], "results")
+
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -37,8 +37,17 @@ class ContextScanner:
             r_end = offset + run_len
             offset += run_len
 
-            # Quote tracking: toggle on odd number of quote characters
-            quote_chars = run.text.count('"') + run.text.count("'")
+            # Quote tracking: toggle on odd number of genuine quotation mark characters
+            # Ignore apostrophes in possessives and contractions (e.g. Patankar's, don't, it's)
+            clean_quotes = re.sub(r"\b\w+['’]\w+\b", "", run.text)
+            quote_chars = (
+                clean_quotes.count('"')
+                + clean_quotes.count("'")
+                + clean_quotes.count("“")
+                + clean_quotes.count("”")
+                + clean_quotes.count("‘")
+                + clean_quotes.count("’")
+            )
             if quote_chars % 2 != 0:
                 in_quote = not in_quote
                 run.is_quote = True

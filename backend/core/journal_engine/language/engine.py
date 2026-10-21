@@ -76,6 +76,7 @@ class LanguageEngine:
                 self.target_language,
                 self._load_json("grammar_rules.json"),
                 protected_words=self.protected_words,
+                llm_handler=self.llm_handler,
             ),
         ]
 
@@ -102,42 +103,53 @@ class LanguageEngine:
         return para.text
 
     def process_document(
-        self, dom: DocumentDOM, dry_run: bool = False
+        self,
+        dom: DocumentDOM,
+        dry_run: bool = False,
+        full_text: Optional[str] = None,
+        doc_dom: Optional[DocumentDOM] = None,
     ) -> Tuple[DocumentDOM, List[RuleResult], dict]:
         # 1. Pre-process to identify contexts across ALL paragraphs
         self.scanner.scan_document(dom)
 
         # 1b. Context-aware proper-noun and author-name protection
         from .proper_nouns import ProperNounExtractor
-        doc_proper_nouns, doc_author_names = ProperNounExtractor.extract_document_proper_nouns(dom)
+        doc_proper_nouns, doc_author_names = ProperNounExtractor.extract_document_proper_nouns(
+            dom=dom,
+            full_text=full_text,
+            doc_dom=doc_dom,
+        )
+
+        pre_classifications = {}
+        if self.llm_handler and hasattr(self.llm_handler, "classify_proper_nouns_batch"):
+            uncertain_candidates = []
+            seen_words = set()
+            word_pattern = re.compile(r'\b[a-zA-Z]{4,}\b')
+            for p in dom.raw_paragraphs:
+                if p.is_heading or p.is_reference or p.text.strip().startswith("<Auth>"):
+                    continue
+                for m in word_pattern.finditer(p.text):
+                    w = m.group(0)
+                    w_low = w.lower()
+                    if (
+                        w[0].isupper()
+                        and not w.isupper()
+                        and w_low not in doc_proper_nouns
+                        and w_low not in self.protected_words
+                        and w_low not in seen_words
+                    ):
+                        seen_words.add(w_low)
+                        ctx = p.text[max(0, m.start() - 30):min(len(p.text), m.end() + 30)]
+                        uncertain_candidates.append({"word": w, "context": ctx})
+
+            if uncertain_candidates:
+                pre_classifications = self.llm_handler.classify_proper_nouns_batch(uncertain_candidates)
+                for w_low, entry in pre_classifications.items():
+                    if entry.get("is_proper_noun"):
+                        doc_proper_nouns.add(w_low)
 
         spell_checker = next((h for h in self.handlers if isinstance(h, GeneralSpellChecker)), None)
         if spell_checker:
-            pre_classifications = {}
-            if self.llm_handler and hasattr(self.llm_handler, "classify_proper_nouns_batch"):
-                uncertain_candidates = []
-                seen_words = set()
-                word_pattern = re.compile(r'\b[a-zA-Z]{4,}\b')
-                for p in dom.raw_paragraphs:
-                    if p.is_heading or p.is_reference or p.text.strip().startswith("<Auth>"):
-                        continue
-                    for m in word_pattern.finditer(p.text):
-                        w = m.group(0)
-                        w_low = w.lower()
-                        if (
-                            w[0].isupper()
-                            and not w.isupper()
-                            and w_low not in doc_proper_nouns
-                            and w_low not in self.protected_words
-                            and w_low not in seen_words
-                        ):
-                            seen_words.add(w_low)
-                            ctx = p.text[max(0, m.start() - 30):min(len(p.text), m.end() + 30)]
-                            uncertain_candidates.append({"word": w, "context": ctx})
-
-                if uncertain_candidates:
-                    pre_classifications = self.llm_handler.classify_proper_nouns_batch(uncertain_candidates)
-
             spell_checker.set_document_context(
                 document_proper_nouns=doc_proper_nouns,
                 document_author_names=doc_author_names,
@@ -149,6 +161,7 @@ class LanguageEngine:
             grammar_handler.set_document_context(
                 document_proper_nouns=doc_proper_nouns,
                 document_author_names=doc_author_names,
+                pre_classifications=pre_classifications,
             )
 
 

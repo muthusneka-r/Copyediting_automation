@@ -696,7 +696,12 @@ def analyze_text(request):
         if "front_matter" in orch_profile_text["checkers"]:
             rule_skips.update({"STRUCT_ABSTRACT_LENGTH", "STRUCT_KW_COUNT"})
 
-        _, lang_results, _ = lang_engine.process_document(dom, dry_run=True)
+        _, lang_results, _ = lang_engine.process_document(
+            dom,
+            dry_run=True,
+            full_text=full_text,
+            doc_dom=doc_dom,
+        )
         rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang, skip_rules=rule_skips)
         all_results = rule_results + lang_results
         all_results = deduplicate_issues(all_results)

@@ -730,8 +730,9 @@ class GeneralSpellChecker(BaseHandler):
             if MIXED_CASE_PATTERN.match(word_raw):
                 continue
 
-            w = word_raw.lower()
-            if w in self.protected_words or w in self.document_proper_nouns:
+            clean_raw = re.sub(r"['’]s$", "", word_raw).strip(".,;:\"'()[]")
+            w = clean_raw.lower()
+            if w in self.protected_words or w in self.document_proper_nouns or clean_raw in self.document_author_names:
                 continue
 
             words_to_check.append(word_raw)
@@ -745,18 +746,19 @@ class GeneralSpellChecker(BaseHandler):
             if _span_is_protected(m.start(), m.end(), protected_spans):
                 continue
             word = m.group(0)
-            w_lower = word.lower()
+            clean_word = re.sub(r"['’]s$", "", word).strip(".,;:\"'()[]")
+            w_lower = clean_word.lower()
 
             if w_lower not in {w.lower() for w in misspelled}:
                 continue
-            if w_lower in self.document_proper_nouns or w_lower in self.protected_words:
+            if w_lower in self.document_proper_nouns or w_lower in self.protected_words or clean_word in self.document_author_names:
                 continue
-            if MIXED_CASE_PATTERN.match(word):
+            if MIXED_CASE_PATTERN.match(clean_word):
                 continue
 
             # 1. Author Name Typo Check:
             # If word is an edit-distance-1 variation of an author name in the document
-            matched_author = _is_author_typo(word, self.document_author_names, self.checker.word_frequency)
+            matched_author = _is_author_typo(clean_word, self.document_author_names, self.checker.word_frequency)
             if matched_author:
                 results.append(RuleResult(
                     rule_id="LANG_TYPO_AUTHOR",
@@ -819,24 +821,6 @@ class GeneralSpellChecker(BaseHandler):
                 # Mid-sentence capitalized word: in academic writing, these are proper nouns
                 # (unfamiliar researcher surnames, institutions, places, methods, genes).
                 # NEVER auto-replace mid-sentence capitalized words with guessed English words.
-                # If pyspellchecker has an edit-distance candidate:
-                candidates = self.checker.candidates(w_lower)
-                correction = self.checker.correction(w_lower)
-                if correction and correction in self.checker.word_frequency and len(candidates) == 1:
-                    # Downgrade to review suggestion instead of auto-fixing
-                    results.append(RuleResult(
-                        rule_id="LANG_TYPO",
-                        status="Review",
-                        message=f"Unrecognized capitalized term: '{word}'. Please verify if this is an intended proper noun or misspelling.",
-                        original=word,
-                        corrected=_preserve_case(word, correction),
-                        fix_id=str(uuid.uuid4()),
-                        category="Spelling",
-                        severity="Warning",
-                        accepted=False,
-                        char_start=m.start(),
-                        char_end=m.end()
-                    ))
                 continue
 
             # Ordinary lowercase prose or sentence-initial capitalized word
@@ -906,11 +890,15 @@ class GrammarHandler(BaseHandler):
         protected_words: Optional[List[str]] = None,
         document_proper_nouns: Optional[Set[str]] = None,
         document_author_names: Optional[Set[str]] = None,
+        llm_handler: Optional[Any] = None,
     ):
         super().__init__(target_language, config)
         self.protected_words: Set[str] = set(w.lower() for w in (protected_words or []))
         self.document_proper_nouns: Set[str] = set(w.lower() for w in (document_proper_nouns or []))
         self.document_author_names: Set[str] = set(document_author_names or [])
+        if document_author_names:
+            self.document_proper_nouns.update(w.lower() for w in document_author_names)
+        self.llm_handler = llm_handler
         try:
             # Map internal engine codes to language_tool_python codes
             tl = target_language.lower()
@@ -929,12 +917,18 @@ class GrammarHandler(BaseHandler):
     def set_document_context(
         self,
         document_proper_nouns: Set[str],
-        document_author_names: Optional[Set[str]] = None
+        document_author_names: Optional[Set[str]] = None,
+        pre_classifications: Optional[Dict[str, Dict[str, Any]]] = None,
     ):
         """Updates GrammarHandler with document-level proper nouns and candidate author names."""
         self.document_proper_nouns.update(w.lower() for w in document_proper_nouns)
         if document_author_names:
             self.document_author_names.update(document_author_names)
+            self.document_proper_nouns.update(w.lower() for w in document_author_names)
+        if pre_classifications:
+            for w_low, entry in pre_classifications.items():
+                if entry.get("is_proper_noun"):
+                    self.document_proper_nouns.add(w_low)
 
     def apply(
         self,
@@ -958,19 +952,30 @@ class GrammarHandler(BaseHandler):
                     continue
 
                 matched_text = text[match.offset:match.offset + match.error_length]
-                w_low = matched_text.lower()
+                clean_token = re.sub(r"['’]s$", "", matched_text).strip(".,;:\"'()[]")
+                w_low = clean_token.lower()
 
-                # Guard: if LanguageTool flags a dictionary spelling rule (e.g. MORFOLOGIK),
-                # do not flag proper nouns, acronyms, mixed-case technical terms, or author name typos
-                # (which are handled by LANG_TYPO_AUTHOR)
-                if "MORFOLOGIK" in match.rule_id or "SPELL" in match.rule_id:
+                # Guard: if LanguageTool flags a dictionary spelling or typo rule
+                is_spelling_rule = (
+                    "MORFOLOGIK" in match.rule_id
+                    or "SPELL" in match.rule_id
+                    or "HUNSPELL" in match.rule_id
+                    or "TYPO" in match.rule_id
+                    or getattr(match, "rule_issue_type", "") in ("misspelling", "typographical")
+                    or getattr(match, "category", "") in ("TYPOS", "CASING")
+                )
+
+                if is_spelling_rule:
                     if (
                         w_low in self.document_proper_nouns
+                        or clean_token in self.document_author_names
                         or w_low in self.protected_words
-                        or matched_text.isupper()
-                        or MIXED_CASE_PATTERN.match(matched_text)
-                        or _is_author_typo(matched_text, self.document_author_names)
+                        or clean_token.isupper()
+                        or MIXED_CASE_PATTERN.match(clean_token)
+                        or _is_author_typo(clean_token, self.document_author_names)
                     ):
+                        continue
+                    if clean_token and clean_token[0].isupper() and not _is_sentence_initial(text, match.offset):
                         continue
 
                 unprotected_matches.append((match, matched_text))
