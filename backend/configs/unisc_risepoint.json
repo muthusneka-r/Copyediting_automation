@@ -8,15 +8,6 @@
   "back_matter_declarations": [],
   "rules": [
     {
-      "rule_id": "SPACING_MULTIPLE",
-      "category": "Typography",
-      "severity": "Warning",
-      "auto_fix": true,
-      "description": "Removes multiple spaces between words.",
-      "pattern": " {2,}",
-      "replacement": " "
-    },
-    {
       "rule_id": "PUNC_002",
       "category": "Punctuation",
       "severity": "Error",
