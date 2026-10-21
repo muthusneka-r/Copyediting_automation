@@ -68,8 +68,19 @@ function getIssueDedupKey(issue) {
     return (issue.rule_id || '') + '::' + gIdx + '::' + (issue.original || '') + '::' + start;
 }
 
+function normalizeDocText(str) {
+    if (!str) return '';
+    return str
+        .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"') // Curly double quotes
+        .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'") // Curly single quotes / apostrophes
+        .replace(/[\u2013\u2014\u2011\u2012\u2212]/g, '-')        // En/em/non-breaking dashes
+        .replace(/[\u00A0\u2007\u202F\uFEFF]/g, ' ')               // Non-breaking spaces
+        .replace(/[\r\n\s]+/g, ' ')
+        .trim();
+}
+
 function normalizeText(txt) {
-    return (txt || '').replace(/[\r\n\s]+/g, ' ').trim();
+    return normalizeDocText(txt);
 }
 
 function escapeRegExp(string) {
@@ -1215,7 +1226,8 @@ async function analyzeEntireDocument() {
                     } else if (issue.rule_id === 'AUTHOR_QUERY' || issue.rule_id === 'LANG_GEMINI_AI') {
                         exists = rawPText.trim().length > 0;
                     } else {
-                        exists = rawPText.includes(issue.original);
+                        exists = rawPText.includes(issue.original) ||
+                                 normalizeDocText(rawPText).includes(normalizeDocText(issue.original));
                     }
 
                     if (exists) {
@@ -1789,13 +1801,11 @@ function createIssueCard(issue, index, isDocLevel) {
         previewBoxHtml +
         '<div class="card-actions">' + actionsHtml + '</div>';
 
-    if (!isDocLevel) {
-        card.addEventListener('click', function(e) {
-            var t = e.target;
-            if (t.tagName === 'BUTTON' || t.tagName === 'INPUT') return;
-            navigateToIssue(index);
-        });
-    }
+    card.addEventListener('click', function(e) {
+        var t = e.target;
+        if (t.tagName === 'BUTTON' || t.tagName === 'INPUT' || (t.closest && t.closest('button'))) return;
+        navigateToIssue(index);
+    });
 
     var btns = card.querySelectorAll('[data-action]');
     btns.forEach(function(btn) {
@@ -2093,110 +2103,157 @@ async function syncSelectionToCard() {
     } catch(e) { /* silently ignore */ }
 }
 
-// Helper to find exact range based on char_start index
-async function findExactRange(context, para, issue) {
-    if (!issue.nav_context) {
-        // Fallback to original text if nav_context is missing
-        var searchStr = issue.original;
-        if (!searchStr || searchStr.trim() === '') return null;
-        var sr = para.search(searchStr, { matchCase: true });
-        sr.load('items');
-        await context.sync();
-        if (sr.items.length === 0) return null;
-        if (sr.items.length === 1 || issue.char_start === undefined || issue.char_start < 0) {
-            return sr.items[0];
+// Helper to check if a paragraph contains the issue's snippet or context
+function paraContainsIssue(pText, issue) {
+    if (!pText) return false;
+    var cleanNav = (issue.nav_context || '').trim();
+    if (cleanNav && cleanNav.length > 3 && pText.includes(cleanNav)) return true;
+    var normP = normalizeDocText(pText);
+    if (cleanNav && cleanNav.length > 3 && normP.includes(normalizeDocText(cleanNav))) return true;
+
+    var cleanOrig = (issue.original || '').trim();
+    if (!cleanOrig) return true;
+    if (pText.includes(cleanOrig)) return true;
+    var normOrig = normalizeDocText(cleanOrig);
+    if (normP.includes(normOrig)) return true;
+    if (normP.toLowerCase().includes(normOrig.toLowerCase())) return true;
+    return false;
+}
+
+// Multi-tiered target paragraph resolver
+function findTargetParagraph(paragraphs, issue) {
+    if (!paragraphs || !paragraphs.items || paragraphs.items.length === 0) return null;
+    var totalParas = paragraphs.items.length;
+    var expectedIdx = (issue.global_para_index !== undefined && issue.global_para_index >= 0)
+        ? issue.global_para_index
+        : (issue.para_index !== undefined && issue.para_index >= 0 ? issue.para_index : -1);
+
+    var cleanOrig = (issue.original || '').trim();
+
+    // 1. Direct index match
+    if (expectedIdx >= 0 && expectedIdx < totalParas) {
+        var direct = paragraphs.items[expectedIdx];
+        if (!cleanOrig || paraContainsIssue(direct.text, issue)) {
+            return direct;
         }
-        var paraStart = para.getRange(Word.RangeLocation.start);
-        var prefixRanges = [];
-        for (var i = 0; i < sr.items.length; i++) {
-            var prefix = sr.items[i].expandTo(paraStart);
-            prefix.load('text');
-            sr.items[i].load('text');
-            prefixRanges.push(prefix);
-        }
-        await context.sync();
-        
-        var bestMatch = sr.items[0];
-        var minDiff = 999999;
-        for (var i = 0; i < sr.items.length; i++) {
-            var computedOffset = prefixRanges[i].text.length - sr.items[i].text.length;
-            var diff = Math.abs(computedOffset - issue.char_start);
-            if (diff < minDiff) {
-                minDiff = diff;
-                bestMatch = sr.items[i];
+    }
+
+    // 2. Nearby window match (+/- 6 paragraphs)
+    if (expectedIdx >= 0 && cleanOrig) {
+        for (var offset = 1; offset <= 6; offset++) {
+            var beforeIdx = expectedIdx - offset;
+            if (beforeIdx >= 0 && paraContainsIssue(paragraphs.items[beforeIdx].text, issue)) {
+                return paragraphs.items[beforeIdx];
             }
-        }
-        return bestMatch;
-    }
-
-    // New logic using nav_context
-    var sr = para.search(issue.nav_context, { matchCase: true });
-    sr.load('items');
-    await context.sync();
-
-    if (sr.items.length === 0) {
-        return null;
-    }
-
-    var bestCtxMatch = sr.items[0];
-    if (sr.items.length > 1 && issue.char_start >= 0 && issue.nav_offset >= 0) {
-        // Find the correct nav_context occurrence
-        var expectedCtxStart = issue.char_start - issue.nav_offset;
-        var paraStart = para.getRange(Word.RangeLocation.start);
-        var prefixRanges = [];
-        for (var i = 0; i < sr.items.length; i++) {
-            var prefix = sr.items[i].expandTo(paraStart);
-            prefix.load('text');
-            sr.items[i].load('text');
-            prefixRanges.push(prefix);
-        }
-        await context.sync();
-
-        var minDiff = 999999;
-        for (var i = 0; i < sr.items.length; i++) {
-            var computedOffset = prefixRanges[i].text.length - sr.items[i].text.length;
-            var diff = Math.abs(computedOffset - expectedCtxStart);
-            if (diff < minDiff) {
-                minDiff = diff;
-                bestCtxMatch = sr.items[i];
+            var afterIdx = expectedIdx + offset;
+            if (afterIdx < totalParas && paraContainsIssue(paragraphs.items[afterIdx].text, issue)) {
+                return paragraphs.items[afterIdx];
             }
         }
     }
 
-    if (issue.original && issue.original.trim() !== '') {
-        var innerSr = bestCtxMatch.search(issue.original, { matchCase: true });
-        innerSr.load('items');
-        await context.sync();
-        if (innerSr.items.length > 0) {
-            if (innerSr.items.length === 1) {
-                return innerSr.items[0];
-            }
-            var ctxStart = bestCtxMatch.getRange(Word.RangeLocation.start);
-            var innerPrefixes = [];
-            for (var i = 0; i < innerSr.items.length; i++) {
-                var prefix = innerSr.items[i].expandTo(ctxStart);
-                prefix.load('text');
-                innerSr.items[i].load('text');
-                innerPrefixes.push(prefix);
-            }
-            await context.sync();
-            
-            var bestInner = innerSr.items[0];
-            var innerMinDiff = 999999;
-            for (var i = 0; i < innerSr.items.length; i++) {
-                var computedOffset = innerPrefixes[i].text.length - innerSr.items[i].text.length;
-                var diff = Math.abs(computedOffset - issue.nav_offset);
-                if (diff < innerMinDiff) {
-                    innerMinDiff = diff;
-                    bestInner = innerSr.items[i];
+    // 3. Document-wide scan: pick the paragraph containing the snippet closest to expectedIdx
+    if (cleanOrig) {
+        var bestPara = null;
+        var minDistance = 999999;
+        for (var i = 0; i < totalParas; i++) {
+            if (paraContainsIssue(paragraphs.items[i].text, issue)) {
+                var dist = expectedIdx >= 0 ? Math.abs(i - expectedIdx) : i;
+                if (dist < minDistance) {
+                    minDistance = dist;
+                    bestPara = paragraphs.items[i];
                 }
             }
-            return bestInner;
+        }
+        if (bestPara) return bestPara;
+    }
+
+    // 4. Fallback to expectedIdx if valid in document
+    if (expectedIdx >= 0 && expectedIdx < totalParas) {
+        return paragraphs.items[expectedIdx];
+    }
+
+    return null;
+}
+
+// Helper to find exact range based on char_start index
+async function findExactRange(context, para, issue) {
+    var orig = (issue.original || '').trim();
+    if (!orig) return null;
+
+    var searchQueries = [];
+    if (issue.nav_context && issue.nav_context.trim().length > 3 && issue.nav_context.length <= 250) {
+        searchQueries.push({ text: issue.nav_context.trim(), isNav: true });
+    }
+    if (orig.length <= 250) {
+        searchQueries.push({ text: orig, isNav: false });
+        var curly = orig.replace(/"/g, '“').replace(/'/g, '’');
+        if (curly !== orig) searchQueries.push({ text: curly, isNav: false });
+        var straight = orig.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
+        if (straight !== orig && straight !== curly) searchQueries.push({ text: straight, isNav: false });
+        var dashed = orig.replace(/[\u2013\u2014]/g, '-');
+        if (dashed !== orig) searchQueries.push({ text: dashed, isNav: false });
+    } else {
+        searchQueries.push({ text: orig.slice(0, 60), isNav: false });
+    }
+
+    for (var qIdx = 0; qIdx < searchQueries.length; qIdx++) {
+        var q = searchQueries[qIdx];
+        try {
+            var sr = para.search(q.text, { matchCase: true });
+            sr.load('items');
+            await context.sync();
+            if (sr.items.length === 0) {
+                sr = para.search(q.text, { matchCase: false });
+                sr.load('items');
+                await context.sync();
+            }
+
+            if (sr.items && sr.items.length > 0) {
+                if (q.isNav) {
+                    if (orig && orig.length <= 250) {
+                        for (var itemIdx = 0; itemIdx < sr.items.length; itemIdx++) {
+                            var ctxMatch = sr.items[itemIdx];
+                            var innerSr = ctxMatch.search(orig, { matchCase: false });
+                            innerSr.load('items');
+                            await context.sync();
+                            if (innerSr.items && innerSr.items.length > 0) {
+                                return innerSr.items[0];
+                            }
+                        }
+                    }
+                    return sr.items[0];
+                } else {
+                    if (sr.items.length === 1 || issue.char_start === undefined || issue.char_start < 0) {
+                        return sr.items[0];
+                    }
+                    var paraStart = para.getRange(Word.RangeLocation.start);
+                    var prefixRanges = [];
+                    for (var m = 0; m < sr.items.length; m++) {
+                        var prefix = sr.items[m].expandTo(paraStart);
+                        prefix.load('text');
+                        sr.items[m].load('text');
+                        prefixRanges.push(prefix);
+                    }
+                    await context.sync();
+                    var bestMatch = sr.items[0];
+                    var minDiff = 999999;
+                    for (var m = 0; m < sr.items.length; m++) {
+                        var computedOffset = prefixRanges[m].text.length - sr.items[m].text.length;
+                        var diff = Math.abs(computedOffset - issue.char_start);
+                        if (diff < minDiff) {
+                            minDiff = diff;
+                            bestMatch = sr.items[m];
+                        }
+                    }
+                    return bestMatch;
+                }
+            }
+        } catch (searchErr) {
+            console.warn('findExactRange search error:', q.text, searchErr);
         }
     }
-    
-    // Fall back to highlighting the context
-    return bestCtxMatch;
+    return null;
 }
 
 // ── Navigate ─────────────────────────────────────────────
@@ -2204,46 +2261,62 @@ async function navigateToIssue(index) {
     var issue = currentIssues[index];
     if (!issue) return;
     highlightActiveCard(index);
+
+    var hasLocation = (issue.global_para_index !== undefined && issue.global_para_index >= 0) ||
+                      (issue.para_index !== undefined && issue.para_index >= 0) ||
+                      (issue.original && issue.original.trim().length > 0);
+    if (!hasLocation) {
+        setStatus('📄 Manuscript-wide finding: applies across the entire document.');
+        return;
+    }
+
     try {
         await Word.run(async function(context) {
             var paragraphs = context.document.body.paragraphs;
             paragraphs.load('text');
             await context.sync();
-            var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
-            if (idx < 0 || idx >= paragraphs.items.length) return;
-            var para = paragraphs.items[idx];
-            para.load('text');
-            await context.sync();
 
-            // Existence check: prefer nav_context (which is a longer anchor and survives
-            // whitespace normalization); fall back to issue.original for backwards compat.
-            var existsInPara = false;
-            if (issue.nav_context && issue.nav_context.length > 3) {
-                existsInPara = para.text.includes(issue.nav_context);
+            var targetPara = findTargetParagraph(paragraphs, issue);
+
+            // If not found in loaded paragraphs, try native body search
+            if (!targetPara && issue.original && issue.original.trim().length > 0) {
+                var searchPhrase = issue.original.trim();
+                if (searchPhrase.length > 250) searchPhrase = searchPhrase.slice(0, 60);
+                try {
+                    var bodySr = context.document.body.search(searchPhrase, { matchCase: true });
+                    bodySr.load('items');
+                    await context.sync();
+                    if (bodySr.items.length === 0) {
+                        bodySr = context.document.body.search(searchPhrase, { matchCase: false });
+                        bodySr.load('items');
+                        await context.sync();
+                    }
+                    if (bodySr.items && bodySr.items.length > 0) {
+                        bodySr.items[0].select();
+                        await context.sync();
+                        setStatus('✅ Navigated to finding in document.');
+                        return;
+                    }
+                } catch (bSrErr) {
+                    console.warn('Body search error:', bSrErr);
+                }
             }
-            if (!existsInPara && issue.original && issue.original.trim() !== '') {
-                existsInPara = para.text.includes(issue.original);
-            }
-            if (!existsInPara && issue.original) {
-                // Last resort: normalised comparison (handles double-space issues)
-                var normParaText  = para.text.replace(/\s+/g, ' ');
-                var normOriginal  = issue.original.replace(/\s+/g, ' ');
-                existsInPara = normParaText.includes(normOriginal);
-            }
-            if (!existsInPara && issue.original) {
-                setStatus('⚠️ Cannot navigate — issue may have been resolved or the document has changed.');
+
+            if (!targetPara) {
+                setStatus('⚠️ Finding text could not be located in document.');
                 return;
             }
 
             if (!issue.original || issue.original.length > 250) {
-                para.select();
+                targetPara.select();
+                setStatus('✅ Navigated to paragraph.');
             } else {
-                var exactRange = await findExactRange(context, para, issue);
+                var exactRange = await findExactRange(context, targetPara, issue);
                 if (exactRange) {
                     exactRange.select();
+                    setStatus('✅ Navigated to exact finding.');
                 } else {
-                    // Final fallback: select the whole paragraph so the user can see the context
-                    para.select();
+                    targetPara.select();
                     setStatus('ℹ️ Navigated to paragraph — exact position could not be highlighted.');
                 }
             }
@@ -2264,37 +2337,35 @@ async function applyFixByKey(key, index) {
             var paragraphs = context.document.body.paragraphs;
             paragraphs.load('text');
             await context.sync();
-            var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
-            if (idx < 0 || idx >= paragraphs.items.length) return;
-            var para = paragraphs.items[idx];
-            para.load('text');
-            await context.sync();
 
-            // Verify existence before applying
-            if (issue.original && !para.text.includes(issue.original)) {
-                setStatus('Issue no longer exists in the document.');
+            var targetPara = findTargetParagraph(paragraphs, issue);
+            if (!targetPara) {
+                setStatus('⚠️ Cannot apply fix: target location no longer exists in the document.');
                 return;
             }
 
+            targetPara.load('text');
+            await context.sync();
+
             if (issue.original && issue.original.length > 250) {
-                para.insertText(issue.corrected, Word.InsertLocation.replace);
-                para.font.highlightColor = null;
+                targetPara.insertText(issue.corrected, Word.InsertLocation.replace);
+                targetPara.font.highlightColor = null;
             } else {
-                var exactRange = await findExactRange(context, para, issue);
+                var exactRange = await findExactRange(context, targetPara, issue);
                 if (exactRange) {
                     exactRange.insertText(issue.corrected, Word.InsertLocation.replace);
                     exactRange.font.highlightColor = null;
                 } else if (issue.original) {
-                    var pText = para.text;
+                    var pText = targetPara.text;
                     if (pText.includes(issue.original)) {
                         var newText = pText.replace(issue.original, issue.corrected);
-                        para.insertText(newText, Word.InsertLocation.replace);
+                        targetPara.insertText(newText, Word.InsertLocation.replace);
                     } else {
                         var reg = new RegExp(escapeRegExp(issue.original), 'i');
                         var newText = pText.replace(reg, issue.corrected);
-                        para.insertText(newText, Word.InsertLocation.replace);
+                        targetPara.insertText(newText, Word.InsertLocation.replace);
                     }
-                    para.font.highlightColor = null;
+                    targetPara.font.highlightColor = null;
                 }
             }
             await context.sync();
@@ -2308,7 +2379,7 @@ async function applyFixByKey(key, index) {
         syncIssuesFromStore();
     } catch(e) {
         console.error(e);
-        setStatus('Error applying fix: ' + e.message);
+        setStatus('Error applying fix: ' + (e.message || e));
     }
 }
 
@@ -2555,4 +2626,7 @@ window.updateCategoryCounts = updateCategoryCounts;
 window.updateSummaryBar = updateSummaryBar;
 window.canonicalIssueStore = canonicalIssueStore;
 window.issueStore = canonicalIssueStore;
+window.normalizeDocText = normalizeDocText;
+window.findTargetParagraph = findTargetParagraph;
+window.navigateToIssue = navigateToIssue;
 

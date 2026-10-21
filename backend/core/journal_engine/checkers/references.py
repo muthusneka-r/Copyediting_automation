@@ -8,9 +8,11 @@ from journal_engine.dom import DocumentDOM
 def is_math_or_syntax_false_positive(text: str, start: int, end: int, inner_content: str) -> bool:
     """
     Guards against misclassifying mathematical interval notation, array indexing,
-    or numbered lists as in-text citations.
+    engineering vectors/arrays, or numbered lists as in-text citations.
     """
     clean_inner = inner_content.strip()
+    prefix_window = text[max(0, start - 30):start]
+    suffix_window = text[end:min(len(text), end + 30)]
     
     # 1. Reject mathematical intervals: e.g. [0, 1], [0, 100], [-1, 1], [0.5, 1.2]
     if clean_inner.startswith("0,") or ",0" in clean_inner or clean_inner == "0":
@@ -20,7 +22,28 @@ def is_math_or_syntax_false_positive(text: str, start: int, end: int, inner_cont
     if "." in clean_inner:
         return True
 
-    # 2. Reject matrix/array index access or variable indexing: e.g. x[0], matrix[i, j], f[n], arr[1]
+    # 2. Reject mathematical assignments or formulas: e.g. T = [112, 96, 80], x := [1, 2], array = [...]
+    if re.search(r'(?:=|:=|≈|~)\s*$', prefix_window):
+        return True
+    if re.search(r'\b(?:matrix|array|vector|vec|tensor|dim|list|values|coordinates|domain|interval|temperature|T|x|y|z|u|v|w)\s*=\s*$', prefix_window, re.IGNORECASE):
+        return True
+
+    # 3. Reject brackets followed by engineering / scientific units: e.g. [112, 96, 80] °C, [1, 2] mm
+    unit_pat = r'^[\s\u2000-\u200b\xa0]*(?:°[CF]|K\b|mm\b|cm\b|m\b|km\b|s\b|ms\b|min\b|h\b|hr\b|kg\b|g\b|mg\b|N\b|kN\b|Pa\b|kPa\b|MPa\b|bar\b|J\b|kJ\b|W\b|kW\b|Hz\b|kHz\b|MHz\b|rad\b|deg\b|V\b|mV\b|A\b|mA\b|ohm\b|Ω|%|\^T|\.T)'
+    if re.match(unit_pat, suffix_window):
+        return True
+
+    # 4. Reject non-monotonic/descending sequences or large vector arrays: e.g. [112, 96, 80, 64, 48]
+    sub_parts = [p.strip() for p in re.split(r'[,;]', clean_inner) if p.strip().isdigit()]
+    if len(sub_parts) >= 2:
+        nums = [int(p) for p in sub_parts]
+        # Citations are monotonically ascending ([1, 2, 3]). Descending sequences are data values.
+        if any(nums[i] > nums[i+1] for i in range(len(nums) - 1)):
+            return True
+        if any(n > 60 for n in nums):
+            return True
+
+    # 5. Reject matrix/array index access or variable indexing: e.g. x[0], matrix[i, j], f[n], arr[1]
     if start > 0:
         prev_char = text[start - 1]
         if prev_char.isalnum() or prev_char in "_$'\"":
@@ -31,7 +54,7 @@ def is_math_or_syntax_false_positive(text: str, start: int, end: int, inner_cont
             if any(sym in prev_token for sym in ["matrix", "array", "vec", "tensor", "dim"]):
                 return True
 
-    # 3. Reject formula lines where brackets denote evaluation intervals or coordinates
+    # 6. Reject formula lines where brackets denote evaluation intervals or coordinates
     line_start = text.rfind("\n", 0, start)
     line_start = 0 if line_start == -1 else line_start + 1
     line_end = text.find("\n", end)
@@ -113,25 +136,118 @@ def parse_numeric_reference(ref_text: str) -> Optional[Dict[str, Any]]:
 def parse_reference(ref_text: str) -> Tuple[List[str], str]:
     """
     Extracts author-date information from a reference string.
+    Supports both parenthesized APA format:
+        Smith, J. (2020). Title...
+    and unparenthesized Harvard/UniSC format:
+        Blazek, J 2015, Computational fluid dynamics...
+        ANSYS, Inc. 2026, ANSYS Fluent Theory Guide...
     """
-    # Extract year: (19xx) or (20xx) or (n.d.) or (in press)
-    year_match = re.search(r'\((19\d{2}|20\d{2}|n\.d\.|in\s+press)\)', ref_text)
-    if not year_match:
+    cleaned = ref_text.strip()
+    if not cleaned:
         return [], ""
-    year = year_match.group(1)
-    
-    authors_part = ref_text[:year_match.start()].strip()
+
+    # 1. Parenthesized year: (19xx), (20xx), (n.d.), (in press)
+    year_match = re.search(r'\((19\d{2}|20\d{2}|n\.d\.|in\s+press)\)', cleaned)
+    year = ""
+    authors_part = ""
+    if year_match:
+        year = year_match.group(1)
+        authors_part = cleaned[:year_match.start()].strip()
+    else:
+        # 2. Harvard / unparenthesized year: e.g. 'Blazek, J 2015,' or 'ANSYS, Inc. 2026,'
+        m2 = re.search(r'\b(19\d{2}|20\d{2})\b', cleaned)
+        if m2:
+            candidate_auth = cleaned[:m2.start()].strip(" ,")
+            non_authors = {
+                "in", "on", "at", "from", "during", "since", "between", "see", "refer",
+                "note", "figure", "table", "section", "chapter", "module", "put", "use",
+                "select", "source", "source:", "last updated", "last updated:"
+            }
+            cand_words = candidate_auth.lower().split()
+            if cand_words and cand_words[0] not in non_authors and len(candidate_auth) > 1:
+                year = m2.group(1)
+                authors_part = candidate_auth
+
+    if not year or not authors_part:
+        return [], ""
+
     author_names = []
-    if any(org in authors_part.lower() for org in ["unesco", "united nations", "organisation", "oecd", "world commission", "susedi"]):
+    known_orgs = [
+        "unesco", "united nations", "organisation", "organization", "oecd",
+        "world commission", "susedi", "ansys", "university of the sunshine coast",
+        "unisc", "who", "csiro", "nasa", "world health organization"
+    ]
+    if any(org in authors_part.lower() for org in known_orgs):
         author_names = [authors_part.strip("., ")]
+        first_token = re.split(r'[,.\s]', authors_part)[0].strip()
+        if first_token and first_token not in author_names:
+            author_names.append(first_token)
     else:
         parts = re.split(r',|\b&\b|\band\b', authors_part)
         for p in parts:
             p_clean = p.strip(".,() ")
+            if "et al" in p_clean.lower():
+                p_clean = p_clean.lower().replace("et al", "").strip()
             if p_clean and len(p_clean) > 1 and p_clean[0].isupper():
                 author_names.append(p_clean)
-                
+
     return author_names, year
+
+
+CITATION_NON_AUTHOR_WORDS = {
+    "in", "on", "at", "during", "since", "from", "between", "see", "refer",
+    "note", "figure", "fig", "table", "section", "chapter", "equation", "eq",
+    "appendix", "module", "unit", "page", "pages", "template", "templates",
+    "component", "activity", "watch", "read", "discuss", "step", "steps",
+    "level", "levels", "as", "for", "by", "with", "about", "source", "source:",
+    "put", "use", "select", "below", "shown"
+}
+
+
+def is_plausible_reference_candidate(ref_text: str) -> bool:
+    """
+    Determines if a paragraph represents a credible bibliography reference candidate
+    rather than instructional prose, a section heading, table notes, or ordinary text.
+    """
+    clean = ref_text.strip()
+    if not clean or len(clean) < 8:
+        return False
+
+    clean_lower = clean.lower()
+    # Reject obvious headings
+    if re.match(r'^(?:\d+[\.\)]\s*|(?:module|chapter|unit|section)\s+\d+[\.:\s\-]+)?(?:references|bibliography|works cited|literature cited|reference list)(?:\s+and\s+notes)?\s*$', clean_lower):
+        return False
+
+    # Reject instructional prose and template guidelines
+    instructional_phrases = [
+        "put in-page", "single-cell table", "templates below", "relates to the component",
+        "use comments", "guiding information", "learning designer", "don't worry", "dont worry",
+        "production team", "paper version", "storyboard", "black text", "red text",
+        "canvas page", "navigate to", "click here", "refer to the guide", "as shown in the"
+    ]
+    if any(phrase in clean_lower for phrase in instructional_phrases):
+        return False
+
+    # 1. Numeric reference candidate (e.g. [1] or 1. or 1 followed by content)
+    if parse_numeric_reference(clean):
+        return True
+
+    # 2. Author-Date reference candidate
+    authors, year = parse_reference(clean)
+    if authors and year:
+        return True
+
+    # 3. Incomplete reference with clear bibliographic indicators
+    bib_indicators = [
+        "doi:", "http://", "https://", "vol.", "pp.", "edn", "edition", "press",
+        "journal of", "proceedings of", "publisher", "retrieved from", "isbn"
+    ]
+    has_bib_token = any(tok in clean_lower for tok in bib_indicators)
+    starts_with_author = bool(re.match(r'^[A-Z][a-zA-Z\u00c0-\u017f\-]+(?:,\s*[A-Z\.]+|\s+[A-Z]\.|\s+and\s+|\s+&\s+)', clean))
+    if has_bib_token and starts_with_author:
+        return True
+
+    return False
 
 
 def parse_citations(text: str) -> List[Tuple[str, str, str]]:
@@ -143,7 +259,7 @@ def parse_citations(text: str) -> List[Tuple[str, str, str]]:
     # 1. Parenthetical Citations: e.g. (Mathie and Wals, 2022)
     paren_matches = re.findall(r'\(([^)]+)\)', text)
     for block in paren_matches:
-        if any(w in block.lower() for w in ["e.g.", "i.e.", "see figure", "see table", "figure", "table"]):
+        if any(w in block.lower() for w in ["e.g.", "i.e.", "see figure", "see table", "figure", "table", "as shown", "templates below"]):
             continue
         sub_blocks = block.split(';')
         for sub in sub_blocks:
@@ -158,22 +274,28 @@ def parse_citations(text: str) -> List[Tuple[str, str, str]]:
                     if "et al" in p_clean.lower():
                         p_clean = p_clean.lower().replace("et al", "").strip()
                     if p_clean and len(p_clean) > 1 and p_clean[0].isupper():
+                        if p_clean.lower() in CITATION_NON_AUTHOR_WORDS:
+                            continue
                         citations.append((p_clean, year, f"({sub})"))
 
     # 2. Narrative Citations: e.g. Cialdini et al. (1997)
     narrative_matches = re.finditer(
-        r'\b([A-Z][a-zA-Z\u00c0-\u017f\-]+(?:\s*(?:and|&)\s*[A-Z][a-zA-Z\u00c0-\u017f\-]+|\s+et\s+al\.)?)\s*\(\s*(19\d{2}|20\d{2}|n\.d\.|in\s+press)\s*\)',
+        r'\b([A-Z][a-zA-Z\u00c0-\u017f\-]+(?:\s+(?:of|the|and|&|[A-Z][a-zA-Z\u00c0-\u017f\-]+))*\s*(?:et\s+al\.)?)\s*\(\s*(19\d{2}|20\d{2}|n\.d\.|in\s+press)\s*\)',
         text
     )
     for m in narrative_matches:
         author_part = m.group(1).strip()
         year = m.group(2)
+        if author_part.lower().split()[0] in CITATION_NON_AUTHOR_WORDS:
+            continue
         parts = re.split(r'\band\b|\b&\b', author_part)
         for p in parts:
             p_clean = p.strip(".,() ")
             if "et al" in p_clean.lower():
                 p_clean = p_clean.lower().replace("et al", "").strip()
             if p_clean and len(p_clean) > 1 and p_clean[0].isupper():
+                if p_clean.lower() in CITATION_NON_AUTHOR_WORDS:
+                    continue
                 citations.append((p_clean, year, f"{author_part} ({year})"))
                 
     return citations
@@ -352,9 +474,9 @@ class ReferencesChecker(Checker):
         issues = []
         is_jsd = (
             profile.get("publisher") == "JSD Journal"
-            or profile.get("reference_style") == "APA 7"
             or profile.get("journal_id") == "jsd"
             or profile.get("name") == "JSD Profile"
+            or profile.get("tagging_standard") == "JSD_MANUAL_TAGGING_LIST"
         )
         if is_jsd:
             from journal_engine.checkers.jsd_references import (
@@ -435,18 +557,24 @@ class ReferencesChecker(Checker):
         seen_refs = {}
 
         for idx, ref in enumerate(references):
-            # Skip heading echo if present
-            if ref.strip().lower() in ["references", "bibliography", "works cited"]:
+            ref_str = ref.text if hasattr(ref, "text") else str(ref)
+            ref_clean = ref_str.strip()
+            if not ref_clean:
+                continue
+            ref_lower = ref_clean.lower()
+            if ref_lower in ["references", "bibliography", "works cited", "reference list", "references and notes"]:
+                continue
+            if re.match(r'^(?:\d+[\.\)]\s*|(?:module|chapter|unit|section)\s+\d+[\.:\s\-]+)?(?:references|bibliography|works cited|literature cited|reference list)(?:\s+and\s+notes)?\s*$', ref_lower):
                 continue
 
-            clean_ref = re.sub(r'\s+', ' ', ref).strip().lower()
+            clean_ref = re.sub(r'\s+', ' ', ref_str).strip().lower()
             if clean_ref in seen_refs:
                 issues.append(Issue(
                     rule_id="DUPLICATE_REFERENCE",
                     category="References",
                     severity="Warning",
                     message="Duplicate entry found in references list.",
-                    original=ref,
+                    original=ref_str,
                     para_index=idx,
                     rule_explanation=RuleExplanation(
                         rule_id="DUPLICATE_REFERENCE",
@@ -458,34 +586,36 @@ class ReferencesChecker(Checker):
                 seen_refs[clean_ref] = idx
 
             # Try numeric reference
-            num_ref = parse_numeric_reference(ref)
+            num_ref = parse_numeric_reference(ref_str)
             if num_ref:
                 numeric_bib_entries[num_ref["key"]] = (num_ref["raw"], idx)
 
             # Try author-date reference
-            authors, year = parse_reference(ref)
+            authors, year = parse_reference(ref_str)
             if authors and year:
-                parsed_refs.append((authors, year, ref, idx))
+                parsed_refs.append((authors, year, ref_str, idx))
             elif not num_ref:
                 # Neither numeric nor standard author-date with year
-                issues.append(Issue(
-                    rule_id="MISSING_REFERENCE_INFORMATION",
-                    category="References",
-                    severity="Warning",
-                    message="Reference appears to be incomplete or missing publication year.",
-                    original=ref,
-                    para_index=idx,
-                    rule_explanation=RuleExplanation(
+                # Only flag as incomplete reference if it has plausible bibliographic structure
+                if is_plausible_reference_candidate(ref_str):
+                    issues.append(Issue(
                         rule_id="MISSING_REFERENCE_INFORMATION",
-                        description="Validates bibliographic information completeness.",
-                        reason="All references must contain a publication year in parentheses or numeric index."
-                    )
-                ))
+                        category="References",
+                        severity="Warning",
+                        message="Reference appears to be incomplete or missing publication year.",
+                        original=ref_str,
+                        para_index=idx,
+                        rule_explanation=RuleExplanation(
+                            rule_id="MISSING_REFERENCE_INFORMATION",
+                            description="Validates bibliographic information completeness.",
+                            reason="All references must contain a publication year in parentheses or numeric index."
+                        )
+                    ))
 
             # APA 7 ampersand rule
-            if is_jsd and " and " in ref:
-                year_match = re.search(r'\((19\d{2}|20\d{2}|n\.d\.|in\s+press)\)', ref)
-                if year_match and " and " in ref[:year_match.start()]:
+            if is_jsd and " and " in ref_str:
+                year_match = re.search(r'\((19\d{2}|20\d{2}|n\.d\.|in\s+press)\)', ref_str)
+                if year_match and " and " in ref_str[:year_match.start()]:
                     issues.append(Issue(
                         rule_id="APA7_AMPERSAND",
                         category="References",

@@ -32,7 +32,7 @@ class AnalysisDocument(models.Model):
         ordering = ["-updated_at"]
 
     def __str__(self):
-        return f"Document {self.document_id} ({str(self.file_fingerprint)[:8]}) [rev {self.revision}]"
+        return f"Document {self.document_id} ({self.file_fingerprint[:8]}) [rev {self.revision}]"
 
 
 class AnalysisRecord(models.Model):

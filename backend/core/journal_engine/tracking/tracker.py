@@ -448,8 +448,9 @@ class AnalysisTracker:
             is_jsd = (
                 config_name in ["jsd.json", "jsd"]
                 or (doc.metadata and doc.metadata.get("config") in ["jsd.json", "jsd"])
-                or (profile.get("reference_style") == "APA 7")
                 or (profile.get("publisher") == "JSD Journal")
+                or (profile.get("journal_id") == "jsd")
+                or (profile.get("tagging_standard") == "JSD_MANUAL_TAGGING_LIST")
             )
 
             # Detect whether we are in a References section
@@ -467,12 +468,13 @@ class AnalysisTracker:
             active_citation_p_ids: Set[str] = set()
             active_bib_p_ids: Set[str] = set()
 
+            # Determine stable document paragraph location availability
+            has_global = bool(global_indices and len(global_indices) > 0)
+
             for idx, p in enumerate(paragraphs):
                 p_text = getattr(p, "text", "")
                 c_hash = compute_content_hash(p_text)
 
-                # Determine stable document paragraph location
-                has_global = bool(global_indices and len(global_indices) > 0)
                 p_loc = getattr(p, "docx_para_index", None)
                 if p_loc is None:
                     p_loc = global_indices[idx] if (global_indices and idx < len(global_indices)) else idx
@@ -501,17 +503,20 @@ class AnalysisTracker:
                 # Section detection for references & boundary exit
                 clean_lower = p_text.strip().lower()
                 is_ref_heading = (
-                    clean_lower in ["references", "bibliography", "works cited", "literature cited", "references and notes"]
-                    or bool(re.match(r'^(?:\d+[\.\)]\s*)?(?:references|bibliography|works cited|literature cited)\b', clean_lower))
-                    or ("reference" in p_style.lower() and len(clean_lower) < 40 and not any(c in clean_lower for c in ["[", "("]))
+                    clean_lower in ["references", "bibliography", "works cited", "literature cited", "references and notes", "reference list"]
+                    or (
+                        bool(re.match(r'^(?:\d+[\.\)]\s*|(?:module|chapter|unit|section)\s+\d+[\.:\s\-]+)?(?:references|bibliography|works cited|literature cited|reference list)(?:\s+and\s+notes)?\s*$', clean_lower))
+                        and ":" not in clean_lower.split("references")[0].split("bibliography")[0].split("works cited")[0]
+                    )
+                    or ("reference" in p_style.lower() and len(clean_lower) < 40 and not any(c in clean_lower for c in ["[", "(", ":", ";", "."]))
                 )
                 if is_ref_heading:
                     in_references_section = True
                 elif in_references_section:
                     # Check if section ends: Appendix, Annex, Acknowledgements, About the Authors, Footnotes, Endnotes
                     is_exit_heading = (
-                        bool(re.match(r'^(?:\d+[\.\)]\s*)?(?:appendix(?:\s+[a-z0-9]+)?|annex(?:\s+[a-z0-9]+)?|acknowledgements?|about the author(?:s)?|notes?|supplementary(?:\s+material)?)\b', clean_lower))
-                        or (any(h in p_style.lower() for h in ["heading 1", "heading 2", "appendix"]) and "reference" not in p_style.lower())
+                        bool(re.match(r'^(?:\d+[\.\)]\s*|(?:module|chapter|unit|section)\s+\d+[\.:\s\-]+)?(?:appendix(?:\s+[a-z0-9]+)?|annex(?:\s+[a-z0-9]+)?|acknowledgements?|about the author(?:s)?|notes?|supplementary(?:\s+material)?)\b', clean_lower))
+                        or (any(h in p_style.lower() for h in ["heading 1", "heading 2", "heading 3", "h1", "h2", "h3", "appendix"]) and "reference" not in p_style.lower() and "reference" not in clean_lower)
                     )
                     if is_exit_heading and len(clean_lower) < 80:
                         in_references_section = False
@@ -1029,8 +1034,9 @@ class AnalysisTracker:
         is_jsd = (
             resolved_config in ["jsd.json", "jsd"]
             or (doc.metadata and doc.metadata.get("config") in ["jsd.json", "jsd"])
-            or (profile.get("reference_style") == "APA 7")
             or (profile.get("publisher") == "JSD Journal")
+            or (profile.get("journal_id") == "jsd")
+            or (profile.get("tagging_standard") == "JSD_MANUAL_TAGGING_LIST")
         )
 
         if is_jsd:
@@ -1218,7 +1224,6 @@ class AnalysisTracker:
         is_jsd = (
             resolved_config in ["jsd.json", "jsd"]
             or (doc.metadata and doc.metadata.get("config") in ["jsd.json", "jsd"])
-            or (profile.get("reference_style") == "APA 7")
             or (profile.get("publisher") == "JSD Journal")
         )
 
@@ -1336,6 +1341,11 @@ class AnalysisTracker:
                         if k in existing_keys:
                             continue
                         existing_keys.add(k)
+                        g_idx = getattr(d_iss, "global_para_index", None)
+                        if (g_idx is None or g_idx < 0) and 0 <= p_idx < len(full_dom.raw_paragraphs):
+                            g_idx = getattr(full_dom.raw_paragraphs[p_idx], "docx_para_index", p_idx)
+                        if g_idx is None:
+                            g_idx = p_idx
                         final_issues.append({
                             "rule_id": d_iss.rule_id,
                             "category": d_iss.category,
@@ -1346,7 +1356,7 @@ class AnalysisTracker:
                             "status": d_iss.status,
                             "fix_id": d_iss.issue_id,
                             "para_index": p_idx,
-                            "global_para_index": p_idx,
+                            "global_para_index": g_idx,
                             "is_document_level": is_doc_lvl,
                             "char_start": getattr(d_iss, "char_start", -1),
                             "char_end": getattr(d_iss, "char_end", -1),
@@ -1363,6 +1373,11 @@ class AnalysisTracker:
                         if k in existing_keys:
                             continue
                         existing_keys.add(k)
+                        g_idx = getattr(d_query, "global_para_index", None)
+                        if (g_idx is None or g_idx < 0) and 0 <= p_idx < len(full_dom.raw_paragraphs):
+                            g_idx = getattr(full_dom.raw_paragraphs[p_idx], "docx_para_index", p_idx)
+                        if g_idx is None:
+                            g_idx = p_idx
                         final_issues.append({
                             "rule_id": "AUTHOR_QUERY",
                             "category": d_query.category,
@@ -1373,7 +1388,7 @@ class AnalysisTracker:
                             "status": "Unresolved",
                             "fix_id": d_query.query_id,
                             "para_index": p_idx,
-                            "global_para_index": p_idx,
+                            "global_para_index": g_idx,
                             "is_document_level": is_doc_lvl,
                             "char_start": getattr(d_query, "char_start", -1),
                             "char_end": getattr(d_query, "char_end", -1),

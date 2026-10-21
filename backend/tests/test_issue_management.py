@@ -482,8 +482,12 @@ def test_resolve_dismiss_persistence_across_reanalysis():
 
     # Subsequent re-analysis of paragraph 1 must preserve resolved and dismissed status
     store.add_or_update_selection([iss1, iss2], analyzed_indices=[1])
-    assert store.get_issue(k1)["status"] == "resolved"
-    assert store.get_issue(k2)["status"] == "dismissed"
+    iss1_stored = store.get_issue(k1)
+    iss2_stored = store.get_issue(k2)
+    assert iss1_stored is not None
+    assert iss2_stored is not None
+    assert iss1_stored["status"] == "resolved"
+    assert iss2_stored["status"] == "dismissed"
     counts_after = store.get_counts()
     assert counts_after["totalActive"] == 0
     assert counts_after["resolved"] == 1
@@ -511,7 +515,9 @@ def test_citation_auto_resolution_when_reference_appears_in_later_selection():
     store.add_or_update_selection([cit_issue], analyzed_indices=[1], raw_para_texts=["Text citing (Smith, 2021)."])
 
     k = store.get_issue_key(cit_issue)
-    assert store.get_issue(k)["status"] == "pending_validation"
+    cit_stored = store.get_issue(k)
+    assert cit_stored is not None
+    assert cit_stored["status"] == "pending_validation"
     c_start = store.get_counts()
     assert c_start["pending"] == 1
     assert c_start["resolved"] == 0
@@ -524,8 +530,10 @@ def test_citation_auto_resolution_when_reference_appears_in_later_selection():
     store.add_or_update_selection([], analyzed_indices=[10, 11], raw_para_texts=ref_paras)
 
     # Citation must now be automatically resolved
-    assert store.get_issue(k)["status"] == "resolved"
-    assert store.get_issue(k)["resolved_by"] == "reference_matched"
+    cit_resolved = store.get_issue(k)
+    assert cit_resolved is not None
+    assert cit_resolved["status"] == "resolved"
+    assert cit_resolved["resolved_by"] == "reference_matched"
     c_after = store.get_counts()
     assert c_after["pending"] == 0
     assert c_after["resolved"] == 1

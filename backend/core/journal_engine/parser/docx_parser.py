@@ -1,3 +1,4 @@
+import re
 import docx
 from typing import Optional, List, Tuple
 from journal_engine.dom import DocumentDOM, Paragraph, Run
@@ -129,7 +130,6 @@ class DocxParser:
                 }
                 # Pre-populate front_matter fields if available from metadata
                 if dom.document_metadata.get("keywords") and not dom.front_matter.keywords:
-                    import re
                     kw_raw = dom.document_metadata["keywords"]
                     dom.front_matter.keywords = [k.strip() for k in re.split(r'[,;]', kw_raw) if k.strip()]
                 if not dom.front_matter.abstract:
@@ -147,12 +147,22 @@ class DocxParser:
         # python-docx paragraph index needed for save_corrected_document.
         for p_idx, p in enumerate(self.doc.paragraphs):
             text, runs, source_map = _parse_paragraph_revisions(p)
+            style_name = p.style.name if p.style and p.style.name else ""
+            style_low = style_name.lower()
+            is_list = False
+            if "list" in style_low or "bullet" in style_low:
+                is_list = True
+            elif hasattr(p, "_p") and p._p.pPr is not None and getattr(p._p.pPr, "numPr", None) is not None:
+                is_list = True
+            elif re.match(r'^\s*(?:[•–\-\*]|\d+\.|\([0-9a-zA-Z]+\))\s+', text):
+                is_list = True
 
             para = Paragraph(
                 id=f"p_{uid}",
-                style_name=p.style.name if p.style and p.style.name else "",
+                style_name=style_name,
                 text=text,
                 runs=runs,
+                is_list_item=is_list,
                 source="body",
                 docx_para_index=p_idx,
                 source_map=source_map

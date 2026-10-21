@@ -1,16 +1,28 @@
 {
   "publisher": "UniSC Risepoint",
   "language_variant": "en-AU",
+  "reference_style": "APA 7",
+  "supported_citation_styles": ["author_date", "numeric"],
   "version": "1.0",
-  "abstract_min_words": 100,
-  "abstract_max_words": 200,
+  "document_type": "courseware",
+  "require_abstract": false,
+  "require_keywords": false,
+  "require_affiliations": false,
+  "acronym_scope": "document",
+  "exempt_storyboard_tables": false,
   "back_matter_declarations": [],
+  "numbers_1_9_spelled_out": true,
+  "centuries_spelled_out": true,
+  "quotation_style": "double",
+  "heading_case": "sentence_case",
+  "block_quote_threshold_words": 30,
   "checkers": [
     "copy_editing",
     "headings",
     "tables_figures",
     "accessibility",
-    "references",
-    "formatting"
+    "formatting",
+    "style_conventions",
+    "references"
   ]
 }

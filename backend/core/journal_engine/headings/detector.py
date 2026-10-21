@@ -63,7 +63,23 @@ class HeadingDetector:
                 para.heading_level = 4
                 continue
 
-            # 2. Heuristic check for unstyled headings (e.g. Normal style with bold)
+            # 2. Plain-text storyboard headings (UniSC / courseware storyboards from Word Add-in)
+            # Recognizes Module X.X, Module X, Activity:, Discuss:, Read:, Watch:, Listen:
+            storyboard_match = re.match(
+                r'^(Module\s+\d+(?:\.\d+)?|Activity:|Discuss:|Read:|Watch:|Listen:)',
+                clean_text,
+                re.IGNORECASE
+            )
+            if storyboard_match and len(clean_text.split()) <= 20:
+                para.is_heading = True
+                p_lower = storyboard_match.group(1).lower()
+                if p_lower.startswith("module"):
+                    para.heading_level = 2
+                else:
+                    para.heading_level = 4
+                continue
+
+            # 3. Heuristic check for unstyled headings (e.g. Normal style with bold)
             # Avoid long paragraphs
             if len(clean_text.split()) > 15:
                 continue

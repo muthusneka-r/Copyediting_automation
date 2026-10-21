@@ -16,11 +16,12 @@
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Journal Automation Engine" />
   <Description DefaultValue="Real-time copyediting automation for academic journals."/>
-  <IconUrl DefaultValue="https://localhost:3000/assets/copyediting-icon-32.png" />
-  <HighResolutionIconUrl DefaultValue="https://localhost:3000/assets/copyediting-icon-80.png" />
+  <IconUrl DefaultValue="https://copyediting-automation.vercel.app/word_addin/assets/copyediting-icon-32.png" />
+  <HighResolutionIconUrl DefaultValue="https://copyediting-automation.vercel.app/word_addin/assets/copyediting-icon-80.png" />
   <SupportUrl DefaultValue="https://www.example.com/support" />
   <AppDomains>
     <AppDomain>https://localhost:3000</AppDomain>
+    <AppDomain>https://copyediting-automation.vercel.app</AppDomain>
   </AppDomains>
   <!-- Hosts -->
   <Hosts>
@@ -69,9 +70,9 @@
     <Resources>
       <bt:Images>
         <!-- Copyediting Assistant Logo Icons -->
-        <bt:Image id="Icon.16x16" DefaultValue="https://localhost:3000/assets/copyediting-icon-16.png"/>
-        <bt:Image id="Icon.32x32" DefaultValue="https://localhost:3000/assets/copyediting-icon-32.png"/>
-        <bt:Image id="Icon.80x80" DefaultValue="https://localhost:3000/assets/copyediting-icon-80.png"/>
+        <bt:Image id="Icon.16x16" DefaultValue="https://copyediting-automation.vercel.app/word_addin/assets/copyediting-icon-16.png"/>
+        <bt:Image id="Icon.32x32" DefaultValue="https://copyediting-automation.vercel.app/word_addin/assets/copyediting-icon-32.png"/>
+        <bt:Image id="Icon.80x80" DefaultValue="https://copyediting-automation.vercel.app/word_addin/assets/copyediting-icon-80.png"/>
       </bt:Images>
       <bt:Urls>
         <bt:Url id="Taskpane.Url" DefaultValue="https://localhost:3000/src/taskpane.html" />

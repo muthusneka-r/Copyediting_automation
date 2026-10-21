@@ -141,7 +141,7 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
 
     # 3. Metadata
     meta_val = MetadataValidator()
-    dom.front_matter, meta_errors = meta_val.validate(dom.front_matter)
+    dom.front_matter, meta_errors = meta_val.validate(dom.front_matter, profile=profile_data)
 
     # 4. Headings
     heading_det = HeadingDetector()
@@ -174,12 +174,13 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
 
     # ── Build issues list ──────────────────────────────────────────────────────
     all_issues = []
+    pub_name = (profile_data.get("publisher") if profile_data else None) or "Publisher"
 
     for e in meta_errors:
         if e == "MISSING_ABSTRACT":
             all_issues.append({"type": "metadata", "level": "error",
                 "icon": "📋", "title": "Missing Abstract",
-                "detail": "No abstract was found. Sage India requires an abstract of 150–250 words.",
+                "detail": f"No abstract was found. {pub_name} requires an abstract of 150–250 words.",
                 "rule": "META_ABSTRACT"})
         elif e == "MISSING_AFFILIATION":
             all_issues.append({"type": "metadata", "level": "error",
@@ -189,7 +190,7 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
         elif e == "MISSING_KEYWORDS":
             all_issues.append({"type": "metadata", "level": "error",
                 "icon": "🔑", "title": "Missing Keywords",
-                "detail": "No keywords provided. Sage India requires 4–8 keywords.",
+                "detail": f"No keywords provided. {pub_name} requires 4–8 keywords.",
                 "rule": "META_KEYWORDS"})
         elif e.startswith("KEYWORD_COUNT:"):
             count = int(e.split(":")[1])
@@ -318,6 +319,8 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
             "rule": wi.rule_id,
             "para_index": -1 if is_doc_lvl else wi.para_index,
             "is_document_level": is_doc_lvl,
+            "original": getattr(wi, "original", ""),
+            "status": getattr(wi, "status", "Unresolved"),
         })
 
     # Map workflow queries with deduplication
@@ -797,11 +800,12 @@ def analyze_text(request):
             _seen_output_keys.add(_key)
 
             p_idx = -1 if is_doc_level else wi.para_index
-            g_idx = p_idx
-            if p_idx >= 0 and global_indices and p_idx < len(global_indices):
-                g_idx = global_indices[p_idx]
-            elif hasattr(wi, "global_para_index") and getattr(wi, "global_para_index") is not None:
-                g_idx = getattr(wi, "global_para_index")
+            g_idx = getattr(wi, "global_para_index", None)
+            if g_idx is None or g_idx < 0:
+                if p_idx >= 0 and global_indices and p_idx < len(global_indices):
+                    g_idx = global_indices[p_idx]
+                else:
+                    g_idx = p_idx
 
             output.append({
                 "rule_id": wi.rule_id,
@@ -834,11 +838,12 @@ def analyze_text(request):
             seen_query_keys.add(q_key)
 
             p_idx = -1 if is_doc_level else wq.para_index
-            g_idx = p_idx
-            if p_idx >= 0 and global_indices and p_idx < len(global_indices):
-                g_idx = global_indices[p_idx]
-            elif hasattr(wq, "global_para_index") and getattr(wq, "global_para_index") is not None:
-                g_idx = getattr(wq, "global_para_index")
+            g_idx = getattr(wq, "global_para_index", None)
+            if g_idx is None or g_idx < 0:
+                if p_idx >= 0 and global_indices and p_idx < len(global_indices):
+                    g_idx = global_indices[p_idx]
+                else:
+                    g_idx = p_idx
 
             output.append({
                 "rule_id": "AUTHOR_QUERY",
@@ -898,6 +903,34 @@ def analyze_text(request):
             else:
                 item.setdefault("is_provisional", False)
                 item.setdefault("validation_outcome", "none")
+
+        # Guard: Ordinary prose containing no credible citation or reference pattern
+        # must never be emitted as a citation-related MISSING_REFERENCE_INFORMATION finding.
+        from journal_engine.checkers.references import (
+            is_plausible_reference_candidate,
+            parse_numeric_citations,
+            parse_citations,
+        )
+
+        def _is_credible_citation_or_reference_issue(it) -> bool:
+            r_id = it.get("rule_id")
+            if r_id not in ("MISSING_REFERENCE_INFORMATION", "CE_REFERENCE_INTEGRITY_001"):
+                return True
+            orig = (it.get("original") or "").strip()
+            if not orig:
+                return False
+            # Numeric citations (e.g. [1])
+            if parse_numeric_citations(orig) or bool(re.match(r'^\[\d+(?:[\s,\-–—]+\d+)*\]$', orig)):
+                return True
+            # Author-date citations (e.g. (Smith, 2020) or Smith (2020))
+            if parse_citations(orig):
+                return True
+            # Bibliographic references
+            if is_plausible_reference_candidate(orig):
+                return True
+            return False
+
+        output = [it for it in output if _is_credible_citation_or_reference_issue(it)]
 
         # If a session exists, reconcile output with the session's citation validation state
         if session_id:
@@ -1008,7 +1041,7 @@ def analyze_text(request):
                             classification = c_res.get("classification") or ("PROVISIONAL" if is_prov else outcome.upper())
                             status_label = "Pending Validation" if is_prov else ("Needs Review" if outcome in ("needs_review", "ambiguous") else "Unresolved")
                             output.append({
-                                "rule_id": "JSD_REF_AUTHOR_DATE_APA7" if ("jsd" in config_name.lower()) else "MISSING_REFERENCE_INFORMATION",
+                                "rule_id": "CE_REFERENCE_INTEGRITY_001" if ("jsd" in config_name.lower()) else "MISSING_REFERENCE_INFORMATION",
                                 "category": "References",
                                 "severity": severity,
                                 "message": msg,

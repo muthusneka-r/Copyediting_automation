@@ -71,20 +71,21 @@ class Paragraph(BaseModel):
             ctx_end += 1
 
         # Now extract the exact characters from runs, skipping 'boundary' runs
-        nav_context_parts = []
-        nav_offset = 0
-        
-        for i in range(ctx_start, ctx_end):
-            if i < len(self.source_map):
-                run_idx = self.source_map[i]
-                if run_idx < len(self.runs):
-                    run = self.runs[run_idx]
-                    if run.node_type != 'boundary':
-                        nav_context_parts.append(self.text[i])
-                        if i < char_start:
-                            nav_offset += 1
-        
-        return "".join(nav_context_parts), nav_offset
+        if self.source_map:
+            nav_context_parts = []
+            nav_offset = 0
+            for i in range(ctx_start, ctx_end):
+                if i < len(self.source_map):
+                    run_idx = self.source_map[i]
+                    if run_idx < len(self.runs):
+                        run = self.runs[run_idx]
+                        if run.node_type != 'boundary':
+                            nav_context_parts.append(self.text[i])
+                            if i < char_start:
+                                nav_offset += 1
+            return "".join(nav_context_parts), nav_offset
+        else:
+            return self.text[ctx_start:ctx_end], (char_start - ctx_start)
 
 class Section(BaseModel):
     title: Optional[str]

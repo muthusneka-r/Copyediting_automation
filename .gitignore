@@ -54,4 +54,20 @@ project_report.txt
 !/backend/core/journal_engine/
 *.egg-info/
 *.egg-link
+scratch/
+benchmark_manifest_phase1.json
+manuscript_paras.json
+taskpane_webview2.png
+*.png
+debug_*.py
+inject_*.py
+keep_*.py
+load_*.py
+populate_*.py
+test_cdp_*.py
+test_click_*.py
+test_live_*.py
+verify_logo_*.py
+verify_word_*.py
+run_full_*.py
 

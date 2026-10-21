@@ -14,8 +14,10 @@ api_dir = os.path.join(backend_dir, "api")
 configs_dir = os.path.join(backend_dir, "configs")
 fixtures_dir = os.path.join(tests_dir, "fixtures")
 
-for p in [core_dir, api_dir, backend_dir]:
-    if os.path.exists(p) and p not in sys.path:
+for p in [backend_dir, api_dir, core_dir]:
+    if os.path.exists(p):
+        while p in sys.path:
+            sys.path.remove(p)
         sys.path.insert(0, p)
 
 os.environ.setdefault("CONFIGS_DIR", configs_dir)

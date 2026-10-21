@@ -1,6 +1,10 @@
 {
-  "abstract_min_words": 100,
-  "abstract_max_words": 200,
+  "document_type": "courseware",
+  "require_abstract": false,
+  "require_keywords": false,
+  "require_affiliations": false,
+  "acronym_scope": "document",
+  "exempt_storyboard_tables": false,
   "back_matter_declarations": [],
   "rules": [
     {
@@ -22,13 +26,22 @@
       "replacement": ". "
     },
     {
-      "rule_id": "EG_IE_COMMA",
+      "rule_id": "NO_COMMA_AFTER_EG_IE",
       "category": "Punctuation",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Comma always follows e.g. or i.e. (UniSC §4.4).",
-      "pattern": "\\b(e\\.g\\.|i\\.e\\.)(?!\\s*,)",
-      "replacement": "\\g<1>,"
+      "description": "Do not place a comma immediately after i.e. or e.g. (UniSC §4.4, §6.1).",
+      "pattern": "\\b(e\\.g\\.|i\\.e\\.),\\s*",
+      "replacement": "\\g<1> "
+    },
+    {
+      "rule_id": "NO_COMMA_BEFORE_ETC",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not insert a comma immediately before 'etc.' in a series (UniSC §6.1).",
+      "pattern": ",\\s+etc\\b",
+      "replacement": " etc"
     },
     {
       "rule_id": "CONTRACTION_PERIODS",
@@ -285,11 +298,11 @@
     {
       "rule_id": "SERIAL_COMMA_UNISC",
       "category": "Punctuation",
-      "severity": "Warning",
+      "severity": "Suggestion",
       "auto_fix": false,
-      "description": "UniSC omits the serial (Oxford) comma before 'and' in a list of three items — unless a series element itself contains a conjunction. Review this comma usage. UniSC §6.1.",
-      "pattern": "(\\w+),\\s+(\\w+),\\s+and\\s+(\\w+)",
-      "replacement": ""
+      "description": "UniSC Style Guide §6.1 omits the serial comma in simple lists unless an element contains a conjunction or separates independent clauses. Note: Pending UniSC stakeholder approval, this is an editorial suggestion and is not automatically removed from technical lists.",
+      "pattern": "\\b([A-Za-z0-9\\-]+),\\s+([A-Za-z0-9\\-]+),\\s+and\\s+([A-Za-z0-9\\-]+)(?!\\s+(?:and|&)\\b)\\b",
+      "replacement": "\\g<1>, \\g<2> and \\g<3>"
     },
     {
       "rule_id": "LIVE_SESSION_CAPS",
@@ -371,6 +384,240 @@
       "description": "Avoid using 'literally' as an intensifier unless you mean it actually happened without exaggeration. UniSC §3.",
       "pattern": "\\bliterally\\b",
       "replacement": ""
+    },
+    {
+      "rule_id": "SPACED_HYPHEN_PARENTHETICAL",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a spaced en dash ( – ) rather than a hyphen with spaces for parenthetical dash (UniSC §6.6).",
+      "pattern": "(?<=[A-Za-z0-9])\\s+-\\s+(?=[A-Za-z0-9])",
+      "replacement": " – "
+    },
+    {
+      "rule_id": "PERCENT_SPACING",
+      "category": "Symbols",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use '%' symbol closed up with numerals (e.g., 20%, not 20 %).",
+      "pattern": "(\\d+)\\s+%(?![\\w])",
+      "replacement": "\\g<1>%"
+    },
+    {
+      "rule_id": "THOUSANDS_SEPARATOR_THIN_SPACE",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a thin space instead of a comma as thousands separator in numbers above 9999 (UniSC §4.7).",
+      "pattern": "\\b(\\d{2,3}),(\\d{3})\\b",
+      "replacement": "\\g<1> \\g<2>"
+    },
+    {
+      "rule_id": "TIME_FORMAT_UNISC",
+      "category": "Time & Dates",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Format time with dot separator and space before am/pm: '9.30 am', '4.30 pm' (UniSC §4.9).",
+      "pattern": "\\b(\\d{1,2}):(\\d{2})\\s*(am|pm)\\b",
+      "replacement": "\\g<1>.\\g<2> \\g<3>"
+    },
+    {
+      "rule_id": "TIME_FORMAT_DOT_NO_SPACE",
+      "category": "Time & Dates",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Insert space before am/pm in time: '9.30 am' (UniSC §4.9).",
+      "pattern": "\\b(\\d{1,2})\\.(\\d{2})(am|pm)\\b",
+      "replacement": "\\g<1>.\\g<2> \\g<3>"
+    },
+    {
+      "rule_id": "TIME_FORMAT_NO_MINUTES",
+      "category": "Time & Dates",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Insert space between numeral and am/pm: '4 am' (UniSC §4.9).",
+      "pattern": "\\b(\\d{1,2})(am|pm)\\b",
+      "replacement": "\\g<1> \\g<2>"
+    },
+    {
+      "rule_id": "DATE_FORMAT_DMY",
+      "category": "Dates",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use day month year date format: '3 March 2023' (UniSC §4.9).",
+      "pattern": "\\b(January|February|March|April|May|June|July|August|September|October|November|December)\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b",
+      "replacement": "\\g<2> \\g<1> \\g<3>"
+    },
+    {
+      "rule_id": "DATE_ORDINAL_REMOVAL",
+      "category": "Dates",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not use ordinal numbers (st, nd, rd, th) in dates (UniSC §4.9).",
+      "pattern": "\\b(\\d{1,2})(?:st|nd|rd|th)\\s+(January|February|March|April|May|June|July|August|September|October|November|December)\\s+(\\d{4})\\b",
+      "replacement": "\\g<1> \\g<2> \\g<3>"
+    },
+    {
+      "rule_id": "CENTURY_SPELLING",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Centuries should be spelled out in words (e.g., 'nineteenth century') (UniSC §4.9).",
+      "pattern": "\\b(\\d{1,2})(?:th|st|nd|rd)[\\s\\-]century\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "VS_PARENTHETICAL",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Inside parentheses, use 'vs' without a full stop (UniSC §4.3).",
+      "pattern": "\\(([^)]*?)\\bvs\\.\\s*([^)]*?)\\)",
+      "replacement": "(\\g<1>vs \\g<2>)"
+    },
+    {
+      "rule_id": "VS_RUNNING_TEXT",
+      "category": "Word Usage",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "In running text outside parentheses, use the full form 'versus' (UniSC §4.3).",
+      "pattern": "(?<!\\()\\bvs\\.?\\b(?!\\))",
+      "replacement": "versus"
+    },
+    {
+      "rule_id": "LOWERCASE_FIG_CALLOUT",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Figure and table callouts are set in lowercase ('figure x', 'table x') unless beginning a sentence (UniSC §1, §4.2).",
+      "pattern": "(?<=[a-z\\),;])\\s+Figure\\s+(\\d+(?:\\.\\d+)?)",
+      "replacement": " figure \\g<1>"
+    },
+    {
+      "rule_id": "CAPTION_NO_TRAILING_PERIOD",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Figure and table captions should not end with a full stop (UniSC §4.15).",
+      "pattern": "(?i)^(Figure|Table)\\s+\\d+(?:\\.\\d+)?[:.]\\s+.*?\\.\\s*$",
+      "replacement": ""
+    },
+    {
+      "rule_id": "SECTION_CROSS_REFERENCE_FORMAT",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Section cross-references are set in lowercase: 'section 2.1' (UniSC §1).",
+      "pattern": "(?<=[a-z\\),;])\\s+Section\\s+(\\d+(?:\\.\\d+)?)",
+      "replacement": " section \\g<1>"
+    },
+    {
+      "rule_id": "EQUATION_CITATION_FORMAT",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Equation references are set in lowercase: 'equation (1)' (UniSC §1).",
+      "pattern": "(?<=[a-z\\),;])\\s+Equation\\s+(\\(\\d+\\)|\\d+)",
+      "replacement": " equation \\g<1>"
+    },
+    {
+      "rule_id": "EQUATION_PARENS_FORMAT",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Equation numbers must be enclosed in parentheses: 'equation (1)'.",
+      "pattern": "\\bequation\\s+(\\d+)\\b",
+      "replacement": "equation (\\g<1>)"
+    },
+    {
+      "rule_id": "WATCH_SECTION_FORMAT",
+      "category": "UniSC Naming",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Watch section titles must follow: 'Watch: Video title in sentence case [XX.XX mins]' (UniSC §1).",
+      "pattern": "^Watch:(?!\\s+[A-Z].*\\[\\d+(?:[.:\\s]\\d+)?\\s*mins\\])",
+      "replacement": ""
+    },
+    {
+      "rule_id": "ACTIVITY_SECTION_FORMAT",
+      "category": "UniSC Naming",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Activity section titles must follow: 'Activity: Title in sentence case' (UniSC §1).",
+      "pattern": "^[Aa]ctivity:(?!\\s+[A-Z])",
+      "replacement": ""
+    },
+    {
+      "rule_id": "HOTSPOT_INSTRUCTIONS_ROMAN",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Hotspot instructions must use roman numerals (e.g., '(i)', '(ii)', '(iii)') (UniSC).",
+      "pattern": "(?i)\\bhotspot[s]?\\b.*?(?:step\\s+\\d+|\\b[1-9]\\.\\s+[A-Z])",
+      "replacement": ""
+    },
+    {
+      "rule_id": "READ_SECTION_FORMAT",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "In Read sections, titles should be hyperlinked without quotation marks or italics (UniSC §1).",
+      "pattern": "^Read:\\s+[\"“'‘].*?[\"”'’]",
+      "replacement": ""
+    },
+    {
+      "rule_id": "LOWERCASE_TABLE_CALLOUT",
+      "category": "Formatting",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Table callouts are set in lowercase ('table x') in running text (UniSC §1, §4.2).",
+      "pattern": "(?<=[a-z\\),;])\\s+Table\\s+(\\d+(?:\\.\\d+)?)",
+      "replacement": " table \\g<1>"
+    },
+    {
+      "rule_id": "UNISC_WEEK_TO_MODULE_PLURAL",
+      "category": "Terminology",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "UniSC course learning materials use 'Modules' rather than 'Weeks' for curriculum blocks (UniSC §1).",
+      "pattern": "\\bWeeks\\s+(\\d+(?:[–—\\-]\\d+)?)\\b",
+      "replacement": "Modules \\g<1>"
+    },
+    {
+      "rule_id": "UNISC_WEEK_TO_MODULE_SINGULAR",
+      "category": "Terminology",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "UniSC course learning materials use 'Module' rather than 'Week' for curriculum blocks (UniSC §1).",
+      "pattern": "\\bWeek[\\s\\-](\\d+)\\b",
+      "replacement": "Module \\g<1>"
+    },
+    {
+      "rule_id": "UNISC_EARLIER_WEEKS_TO_MODULES",
+      "category": "Terminology",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use 'modules' rather than 'weeks' when referring to prior or upcoming course blocks (UniSC §1).",
+      "pattern": "(?i)\\b(earlier|previous|prior|next|following)\\s+weeks\\b",
+      "replacement": "\\g<1> modules"
+    },
+    {
+      "rule_id": "UNISC_DIRECTIONAL_REFERENCE",
+      "category": "Style",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Avoid ambiguous directional references ('the table below', 'the figure above', 'as shown below'). Cite specific table or figure numbers (UniSC §4.15).",
+      "pattern": "(?i)\\b(?:the\\s+(?:table|figure)\\s+(?:below|above)|(?:as\\s+shown|answers?|model\\s+answers?)\\s+(?:below|above))\\b",
+      "replacement": ""
+    },
+    {
+      "rule_id": "INTRODUCTORY_ADVERBIAL_COMMA_SUGGESTION",
+      "category": "Punctuation",
+      "severity": "Info",
+      "auto_fix": false,
+      "description": "Consider adding a comma after introductory adverbial phrases (e.g. 'In this module, you will...') to enhance clarity (UniSC §6 optional comma guideline).",
+      "pattern": "(?i)^((?:In|For|Throughout)\\s+this\\s+module)\\s+((?:you|we|students)\\s+(?:will|can|should|explore|learn|examine)\\b)",
+      "replacement": "\\g<1>, \\g<2>"
     }
   ]
 }

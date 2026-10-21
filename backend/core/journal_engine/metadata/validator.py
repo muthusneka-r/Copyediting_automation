@@ -73,31 +73,47 @@ class MetadataValidator:
             front_matter.authors = corrected_authors
             all_errors.extend(errors)
             
+        is_courseware = profile.get("document_type") == "courseware" or "unisc" in profile.get("publisher", "").lower()
+
+        require_affil = profile.get("require_affiliations")
+        if require_affil is None:
+            require_affil = not is_courseware
+
         if front_matter.affiliations:
             corrected_aff, errors = self.validate_affiliations(front_matter.affiliations)
             front_matter.affiliations = corrected_aff
             all_errors.extend(errors)
-        else:
+        elif require_affil:
             all_errors.append("MISSING_AFFILIATION")
             
         # Abstract Word Count check from profile
-        abs_min = profile.get("abstract_min_words", 150)
-        abs_max = profile.get("abstract_max_words", 250)
-        if front_matter.abstract:
-            word_count = len(front_matter.abstract.split())
-            if word_count < abs_min or word_count > abs_max:
-                all_errors.append(f"ABSTRACT_WORD_COUNT:{word_count}")
-        else:
-            all_errors.append("MISSING_ABSTRACT")
+        require_abs = profile.get("require_abstract")
+        if require_abs is None:
+            require_abs = not is_courseware
+
+        if require_abs:
+            abs_min = profile.get("abstract_min_words", 150)
+            abs_max = profile.get("abstract_max_words", 250)
+            if front_matter.abstract:
+                word_count = len(front_matter.abstract.split())
+                if word_count < abs_min or word_count > abs_max:
+                    all_errors.append(f"ABSTRACT_WORD_COUNT:{word_count}")
+            else:
+                all_errors.append("MISSING_ABSTRACT")
             
         # Keyword check from profile
-        kw_min = profile.get("keywords_min", 4)
-        kw_max = profile.get("keywords_max", 8)
-        if front_matter.keywords:
-            kw_count = len(front_matter.keywords)
-            if kw_count < kw_min or kw_count > kw_max:
-                all_errors.append(f"KEYWORD_COUNT:{kw_count}")
-        else:
-            all_errors.append("MISSING_KEYWORDS")
+        require_kw = profile.get("require_keywords")
+        if require_kw is None:
+            require_kw = not is_courseware
+
+        if require_kw:
+            kw_min = profile.get("keywords_min", 4)
+            kw_max = profile.get("keywords_max", 8)
+            if front_matter.keywords:
+                kw_count = len(front_matter.keywords)
+                if kw_count < kw_min or kw_count > kw_max:
+                    all_errors.append(f"KEYWORD_COUNT:{kw_count}")
+            else:
+                all_errors.append("MISSING_KEYWORDS")
 
         return front_matter, all_errors

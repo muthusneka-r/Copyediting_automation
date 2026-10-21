@@ -356,7 +356,9 @@ def test_changed_batch_id_same_content(client):
     doc = AnalysisDocument.objects.get(document_id=session_id)
     records = AnalysisRecord.objects.filter(document=doc, condition_id="SOURCE_TEXT")
     assert records.count() == 1
-    assert records.first().batch_id == "batch_v2"
+    first_record = records.first()
+    assert first_record is not None
+    assert first_record.batch_id == "batch_v2"
 
 
 # =========================================================================

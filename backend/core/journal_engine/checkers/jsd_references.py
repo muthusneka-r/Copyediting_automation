@@ -35,9 +35,11 @@ def normalize_author_token(token: str) -> str:
 def is_math_or_syntax_false_positive(text: str, start: int, end: int, inner_content: str) -> bool:
     """
     Guards against misclassifying mathematical interval notation, array indexing,
-    or numbered lists as in-text citations.
+    engineering vectors/arrays, or numbered lists as in-text citations.
     """
     clean_inner = inner_content.strip()
+    prefix_window = text[max(0, start - 30):start]
+    suffix_window = text[end:min(len(text), end + 30)]
 
     # 1. Reject mathematical intervals: e.g. [0, 1], [0, 100], [-1, 1], [0.5, 1.2], (0, 1), (x, y)
     if clean_inner.startswith("0,") or ",0" in clean_inner or clean_inner == "0":
@@ -49,7 +51,27 @@ def is_math_or_syntax_false_positive(text: str, start: int, end: int, inner_cont
     if text[start] == '(' and re.match(r'^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$', clean_inner):
         return True
 
-    # 2. Reject matrix/array index access or variable indexing: e.g. x[0], matrix[i, j], f[n], arr[1]
+    # 2. Reject mathematical assignments or formulas: e.g. T = [112, 96, 80], x := [1, 2], array = [...]
+    if re.search(r'(?:=|:=|≈|~)\s*$', prefix_window):
+        return True
+    if re.search(r'\b(?:matrix|array|vector|vec|tensor|dim|list|values|coordinates|domain|interval|temperature|T|x|y|z|u|v|w)\s*=\s*$', prefix_window, re.IGNORECASE):
+        return True
+
+    # 3. Reject brackets followed by engineering / scientific units: e.g. [112, 96, 80] °C, [1, 2] mm
+    unit_pat = r'^[\s\u2000-\u200b\xa0]*(?:°[CF]|K\b|mm\b|cm\b|m\b|km\b|s\b|ms\b|min\b|h\b|hr\b|kg\b|g\b|mg\b|N\b|kN\b|Pa\b|kPa\b|MPa\b|bar\b|J\b|kJ\b|W\b|kW\b|Hz\b|kHz\b|MHz\b|rad\b|deg\b|V\b|mV\b|A\b|mA\b|ohm\b|Ω|%|\^T|\.T)'
+    if re.match(unit_pat, suffix_window):
+        return True
+
+    # 4. Reject non-monotonic/descending sequences or large vector arrays: e.g. [112, 96, 80, 64, 48]
+    sub_parts = [p.strip() for p in re.split(r'[,;]', clean_inner) if p.strip().isdigit()]
+    if len(sub_parts) >= 2:
+        nums = [int(p) for p in sub_parts]
+        if any(nums[i] > nums[i+1] for i in range(len(nums) - 1)):
+            return True
+        if any(n > 60 for n in nums):
+            return True
+
+    # 5. Reject matrix/array index access or variable indexing: e.g. x[0], matrix[i, j], f[n], arr[1]
     if start > 0:
         prev_char = text[start - 1]
         if prev_char.isalnum() or prev_char in "_$'\"":

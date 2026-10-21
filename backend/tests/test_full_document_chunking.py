@@ -157,9 +157,9 @@ def test_chunking_orchestration_sage_india_standard(client):
 def test_chunking_orchestration_unisc_standard(client):
     session_id = "sess_chunking_unisc"
 
-    # Profile verification: UniSC has no "references" checker
+    # Profile verification: UniSC references checker is configured for APA 7 citations
     unisc_prof = ProfileDB.load_profile("unisc_risepoint.json")
-    assert "references" not in unisc_prof.get("checkers", [])
+    assert "references" in unisc_prof.get("checkers", [])
     assert unisc_prof.get("language_variant") == "en-AU"
 
     # Batch 1: Australian course text with module naming and abbreviations

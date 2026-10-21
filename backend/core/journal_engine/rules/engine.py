@@ -258,9 +258,18 @@ class RuleEngine:
         # Build protected spans once for this paragraph
         protected_spans = _get_protected_spans(para)
 
+        exempt_storyboard_tables = bool(
+            self.config_meta.get("exempt_storyboard_tables", False) or
+            self.config_meta.get("exempt_storyboard_tables_directional", False)
+        )
+
         for rule in self.rules:
             # Skip rules that are excluded for this pass
             if rule.rule_id in skip_rules:
+                continue
+
+            # Storyboard-table directional reference exemption (configurable, default: False)
+            if exempt_storyboard_tables and getattr(para, "source", "").startswith("table:") and rule.rule_id == "UNISC_DIRECTIONAL_REFERENCE":
                 continue
             # Route to custom handler if registered
             if rule.rule_id in self.custom_handlers:
@@ -514,8 +523,12 @@ class RuleEngine:
             protected_spans = _get_protected_spans(para)
 
             for fix in fixes:
+                # Never alter serial comma punctuation automatically without approved rule
+                if fix.rule_id == "SERIAL_COMMA_UNISC":
+                    continue
+
                 rule = self.rule_map.get(fix.rule_id)
-                if rule and rule.pattern:
+                if rule and rule.pattern and rule.replacement:
                     # Regex-based fix — apply at text level respecting protected spans
                     compiled = re.compile(rule.pattern)
                     new_text = _sub_unprotected(

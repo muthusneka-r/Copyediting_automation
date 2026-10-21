@@ -23,6 +23,7 @@ class Issue(BaseModel):
     corrected: Optional[str] = ""
     context: Optional[str] = ""
     para_index: int = -1
+    global_para_index: Optional[int] = None
     is_document_level: bool = False
     confidence: float = 1.0
     rule_explanation: Optional[RuleExplanation] = None
@@ -39,6 +40,7 @@ class AuthorQuery(BaseModel):
     category: str  # e.g., "Abstract", "Keywords", "Affiliation", "Reference"
     text: str
     para_index: int = -1
+    global_para_index: Optional[int] = None
     is_document_level: bool = False
 
 
