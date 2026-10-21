@@ -153,21 +153,38 @@ def _damerau_levenshtein(s1: str, s2: str) -> int:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _build_protected_spans(para: Optional[Paragraph]) -> List[Tuple[int, int]]:
-    """Return (start, end) char spans for all protected runs."""
+    """Return (start, end) char spans for all protected runs and content."""
     if not para:
         return []
     spans: List[Tuple[int, int]] = []
+    p_text = para.text or ""
+
+    # 1. Exact citation spans directly from paragraph text
+    cit_pat = re.compile(
+        r'\([A-Za-z\u00c0-\u017f\-]+(?:\s*(?:,|&|and|et\s+al\.?)\s*[A-Za-z\u00c0-\u017f\-]+)*\s*,?\s*(?:19\d{2}|20\d{2}|n\.d\.)[^)]*\)'
+        r'|\b[A-Z][a-zA-Z\u00c0-\u017f\-]+(?:\s*(?:&|and|et\s+al\.?)\s*[A-Z][a-zA-Z\u00c0-\u017f\-]+)*\s*\(\s*(?:19\d{2}|20\d{2}|n\.d\.)[^)]*\)'
+    )
+    for m in cit_pat.finditer(p_text):
+        spans.append((m.start(), m.end()))
+
+    # 2. URL and email spans directly from paragraph text
+    url_pat = re.compile(r'https?://(?:[-\w.]|(?:%[\da-fA-F]{2}))+|[\w\.-]+@[\w\.-]+')
+    for m in url_pat.finditer(p_text):
+        spans.append((m.start(), m.end()))
+
+    # 3. Explicitly protected runs (quotes, math boundaries, reference/heading runs)
     offset = 0
     for run in para.runs:
         run_len = len(run.text)
-        if run.is_protected or run.is_quote or run.is_url or run.is_citation:
+        if run.is_quote or (run.is_protected and not (para.runs and len(para.runs) == 1 and not para.is_reference and not para.is_heading)):
             spans.append((offset, offset + run_len))
         offset += run_len
     return spans
 
 
+
 def _span_is_protected(start: int, end: int, spans: List[Tuple[int, int]]) -> bool:
-    return any(ps <= start and end <= pe for ps, pe in spans)
+    return any(max(start, ps) < min(end, pe) for ps, pe in spans)
 
 
 def _preserve_case(original: str, replacement: str) -> str:
@@ -528,18 +545,88 @@ class SpellingHandler(BaseHandler):
 # GeneralSpellChecker — catches genuine typos (recieve, teh, accomodate…)
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Regex to detect mixed-case / CamelCase / PascalCase proper nouns or technical names
+# e.g., UniSC, TensorFlow, OpenAI, PubMed, BioMed, SciPy, PyTorch, LaTeX, LeCun, McDowell
+MIXED_CASE_PATTERN = re.compile(r'\b[A-Z][a-z]+[A-Z][a-zA-Z]*\b|\b[a-z]+[A-Z][a-zA-Z]*\b|\b(?:Mc|Mac|De|Le|Van|Von)[A-Z][a-zA-Z]*\b')
+
+
+def _is_sentence_initial(text: str, start: int) -> bool:
+    """Returns True if the token at `start` is at the beginning of a paragraph or sentence."""
+    if start == 0:
+        return True
+    prefix = text[:start].rstrip()
+    if not prefix:
+        return True
+    return bool(re.search(r'[\.\?!]\s*[\'"]?$', prefix))
+
+
+def _is_author_typo(word: str, author_names: Set[str], word_frequency: Optional[Any] = None) -> Optional[str]:
+    """
+    Checks if `word` is a candidate misspelling of an author name (edit distance 1).
+    Returns the matching author name if found, else None.
+    Avoids false positives on common lowercase prose words.
+    """
+    w_clean = word.strip().lower()
+    if len(w_clean) < 4:
+        return None
+
+    # If the word is an ordinary lowercase English word with high corpus frequency,
+    # it is ordinary prose, not an author typo.
+    if word.islower() and word_frequency and w_clean in word_frequency and word_frequency[w_clean] > 1000:
+        return None
+
+    for auth in author_names:
+        a_clean = auth.strip().lower()
+        if w_clean == a_clean:
+            return None  # Exact match, not a typo
+        if abs(len(w_clean) - len(a_clean)) <= 1:
+            if w_clean[0] != a_clean[0]:
+                continue
+            if len(w_clean) == len(a_clean):
+                diffs = sum(1 for c1, c2 in zip(w_clean, a_clean) if c1 != c2)
+                if diffs == 1:
+                    return auth
+            elif len(w_clean) + 1 == len(a_clean):
+                i = j = diffs = 0
+                while i < len(w_clean) and j < len(a_clean):
+                    if w_clean[i] == a_clean[j]:
+                        i += 1
+                        j += 1
+                    else:
+                        diffs += 1
+                        j += 1
+                if diffs <= 1:
+                    return auth
+            elif len(w_clean) == len(a_clean) + 1:
+                i = j = diffs = 0
+                while i < len(w_clean) and j < len(a_clean):
+                    if w_clean[i] == a_clean[j]:
+                        i += 1
+                        j += 1
+                    else:
+                        diffs += 1
+                        i += 1
+                if diffs <= 1:
+                    return auth
+    return None
+
+
 class GeneralSpellChecker(BaseHandler):
     """
     Uses pyspellchecker to find genuine misspellings that are neither UK nor US
     variants of each other — e.g. 'recieve', 'accomodate', 'occured', 'teh'.
     Falls back silently if pyspellchecker is not installed.
 
-    To avoid false positives, the checker pre-loads ALL words from both sides
-    of both mapping directions in spelling.json.  This means every valid UK,
-    US, and AU variant is treated as a known word, preventing false flags such
-    as 'organisational → organizational' or 'specialised → specialized'.
-    All-uppercase tokens (acronyms such as UNESCO, WHO, NATO) are skipped
-    entirely before being sent to pyspellchecker.
+    Protects:
+    - Regional words from spelling.json.
+    - Acronyms and initialisms (UNESCO, WHO, NATO, CSIRO, etc.).
+    - Mixed-case / CamelCase technical terms (UniSC, TensorFlow, OpenAI, PubMed, LaTeX, LeCun).
+    - Document-level proper nouns harvested from author bylines, affiliations,
+      acknowledgements, citations, and reference entries.
+    - Classifications returned by Gemini for uncertain capitalized words.
+    - Distinguishes sentence-initial typos (e.g. Teh -> The) from mid-sentence proper nouns.
+    - Detects author name typos (e.g. Vaswni -> Vaswani) and surfaces them as review
+      suggestions without destructive auto-replacement.
     """
 
     def __init__(
@@ -547,26 +634,23 @@ class GeneralSpellChecker(BaseHandler):
         target_language: str,
         protected_words: List[str],
         spelling_config: Optional[Dict[str, Any]] = None,
+        document_proper_nouns: Optional[Set[str]] = None,
+        document_author_names: Optional[Set[str]] = None,
+        llm_handler: Optional[Any] = None,
     ):
         super().__init__(target_language, {})
         self.protected_words: Set[str] = set(w.lower() for w in protected_words)
+        self.document_proper_nouns: Set[str] = set(w.lower() for w in (document_proper_nouns or []))
+        self.document_author_names: Set[str] = set(document_author_names or [])
+        if document_author_names:
+            self.document_proper_nouns.update(w.lower() for w in document_author_names)
+        self.llm_handler = llm_handler
+        self.classification_cache: Dict[str, Dict[str, Any]] = {}
         lang_code = "en"
         try:
             from spellchecker import SpellChecker
             self.checker = SpellChecker(language=lang_code, distance=1)
 
-            # Build the comprehensive set of valid regional words to teach the
-            # checker.  We pull every key and every value from both mapping
-            # directions in spelling.json so that valid UK, US, and AU variants
-            # are never marked as unknown by pyspellchecker.
-            #
-            # Why this is necessary: pyspellchecker ships with an American
-            # English corpus.  UK/AU forms such as 'organisational', 'colour',
-            # 'specialised' are absent or rare in that corpus, causing
-            # pyspellchecker to flag them as misspelled and suggest their US
-            # equivalents (e.g. 'organisational → organizational').  Teaching
-            # the checker about these words is the correct fix; adding them as
-            # individual exceptions would create an ever-growing patch list.
             regional_words: List[str] = []
             if spelling_config:
                 for section in ("uk_to_us", "us_to_uk"):
@@ -575,8 +659,6 @@ class GeneralSpellChecker(BaseHandler):
                         regional_words.append(src.lower())
                         regional_words.append(tgt.lower())
             else:
-                # Minimal hardcoded fallback (kept for backward compatibility
-                # when spelling_config is not supplied).
                 regional_words = [
                     "colour", "favour", "labour", "behaviour", "centre",
                     "metre", "litre", "travelled", "modelled", "jewellery",
@@ -590,10 +672,33 @@ class GeneralSpellChecker(BaseHandler):
 
             if regional_words:
                 self.checker.word_frequency.load_words(regional_words)
+            if self.document_proper_nouns:
+                self.checker.word_frequency.load_words(list(self.document_proper_nouns))
 
         except Exception as e:
             print(f"GeneralSpellChecker disabled: {e}")
             self.checker = None
+
+    def set_document_context(
+        self,
+        document_proper_nouns: Set[str],
+        document_author_names: Set[str],
+        pre_classifications: Optional[Dict[str, Dict[str, Any]]] = None,
+    ):
+        """
+        Updates the checker with document-level proper nouns and candidate author names.
+        """
+        self.document_proper_nouns.update(w.lower() for w in document_proper_nouns)
+        if document_author_names:
+            self.document_author_names.update(document_author_names)
+            self.document_proper_nouns.update(w.lower() for w in document_author_names)
+        if pre_classifications:
+            self.classification_cache.update(pre_classifications)
+        if self.checker and self.document_proper_nouns:
+            try:
+                self.checker.word_frequency.load_words(list(self.document_proper_nouns))
+            except Exception as e:
+                logger.debug("Failed to load proper nouns into pyspellchecker: %s", e)
 
     def apply(
         self,
@@ -608,25 +713,27 @@ class GeneralSpellChecker(BaseHandler):
         results: List[RuleResult] = []
         new_text = text
 
-        # Tokenise — only alphabetic words of length ≥ 4 (avoids noise on short tokens)
-        word_pattern = re.compile(r'\b[a-zA-Z]{4,}\b')
+        word_pattern = re.compile(r'\b[a-zA-Z]{4,}\b|\b[tT]eh\b|\b[aA]dn\b')
 
-        # Collect all candidate misspelled words
+
         words_to_check: List[str] = []
         for m in word_pattern.finditer(text):
             if _span_is_protected(m.start(), m.end(), protected_spans):
                 continue
             word_raw = m.group(0)
-            # GUARD: Skip all-uppercase tokens.  These are acronyms, initialisms,
-            # or abbreviations (UNESCO, WHO, NATO, UNDP, AIDS …).  pyspellchecker
-            # lowercases them before lookup and will suggest wrong corrections
-            # because acronyms are rarely in its corpus.  Regional spelling
-            # of acronyms is not within scope of GeneralSpellChecker.
+
+            # Skip all-uppercase tokens (acronyms: UNESCO, WHO, NATO, CSIRO)
             if word_raw.isupper():
                 continue
-            w = word_raw.lower()
-            if w in self.protected_words:
+
+            # Skip mixed-case tokens (UniSC, TensorFlow, OpenAI, LaTeX, LeCun)
+            if MIXED_CASE_PATTERN.match(word_raw):
                 continue
+
+            w = word_raw.lower()
+            if w in self.protected_words or w in self.document_proper_nouns:
+                continue
+
             words_to_check.append(word_raw)
 
         if not words_to_check:
@@ -638,46 +745,153 @@ class GeneralSpellChecker(BaseHandler):
             if _span_is_protected(m.start(), m.end(), protected_spans):
                 continue
             word = m.group(0)
-            if word.lower() not in {w.lower() for w in misspelled}:
+            w_lower = word.lower()
+
+            if w_lower not in {w.lower() for w in misspelled}:
+                continue
+            if w_lower in self.document_proper_nouns or w_lower in self.protected_words:
+                continue
+            if MIXED_CASE_PATTERN.match(word):
                 continue
 
-            candidates = self.checker.candidates(word.lower())
-            if not candidates:
-                continue
-            correction = self.checker.correction(word.lower())
-            if correction and correction != word.lower():
-                # GUARD: Only surface the correction if it is a confirmed known
-                # word in pyspellchecker's frequency dictionary.  correction()
-                # can return a candidate that was chosen by edit-distance alone
-                # and is not itself a real word.  Uncertain → no suggestion.
-                # No frequency threshold is applied: rare but valid academic
-                # words must not be rejected because of low corpus frequency.
-                if correction not in self.checker.word_frequency:
-                    continue
-                corrected = _preserve_case(word, correction)
+            # 1. Author Name Typo Check:
+            # If word is an edit-distance-1 variation of an author name in the document
+            matched_author = _is_author_typo(word, self.document_author_names, self.checker.word_frequency)
+            if matched_author:
                 results.append(RuleResult(
-                    rule_id="LANG_TYPO",
-                    status="Auto-fixed",
-                    message=f"Likely typo detected: '{word}' → '{corrected}'",
+                    rule_id="LANG_TYPO_AUTHOR",
+                    status="Review",
+                    message=f"Possible misspelling of author name: '{word}' may be '{matched_author}' (cited in manuscript)",
                     original=word,
-                    corrected=corrected,
+                    corrected=matched_author,
                     fix_id=str(uuid.uuid4()),
-                    category="Spelling",
-                    severity="Error",
+                    category="Author Name",
+                    severity="Warning",
+                    accepted=False,
                     char_start=m.start(),
                     char_end=m.end()
                 ))
+                continue
+
+            # 2. Check Gemini classification cache or query if available
+            cls_data = self.classification_cache.get(w_lower)
+            if not cls_data and self.llm_handler and hasattr(self.llm_handler, "classify_proper_nouns_batch") and word[0].isupper():
+                ctx_snippet = text[max(0, m.start() - 40):min(len(text), m.end() + 40)]
+                try:
+                    new_cls = self.llm_handler.classify_proper_nouns_batch([{"word": word, "context": ctx_snippet}])
+                    self.classification_cache.update(new_cls)
+                    cls_data = self.classification_cache.get(w_lower)
+                except Exception as e:
+                    logger.debug("On-demand proper noun classification failed: %s", e)
+
+            if cls_data:
+                if cls_data.get("is_proper_noun"):
+                    self.document_proper_nouns.add(w_lower)
+                    if self.checker:
+                        self.checker.word_frequency.load_words([w_lower])
+                    continue
+                elif cls_data.get("is_genuine_typo"):
+                    suggested = cls_data.get("suggested_correction") or self.checker.correction(w_lower)
+                    if suggested:
+                        corrected = _preserve_case(word, suggested)
+                        is_sentence_init = _is_sentence_initial(text, m.start())
+                        status = "Auto-fixed" if (is_sentence_init or word.islower()) else "Review"
+                        severity = "Error" if status == "Auto-fixed" else "Warning"
+                        results.append(RuleResult(
+                            rule_id="LANG_TYPO",
+                            status=status,
+                            message=f"Likely typo detected: '{word}' → '{corrected}'",
+                            original=word,
+                            corrected=corrected,
+                            fix_id=str(uuid.uuid4()),
+                            category="Spelling",
+                            severity=severity,
+                            accepted=(status == "Auto-fixed"),
+                            char_start=m.start(),
+                            char_end=m.end()
+                        ))
+                        continue
+
+            # 3. Deterministic Handling (when Gemini is unavailable or not consulted)
+            is_sentence_init = _is_sentence_initial(text, m.start())
+
+            if word[0].isupper() and not is_sentence_init:
+                # Mid-sentence capitalized word: in academic writing, these are proper nouns
+                # (unfamiliar researcher surnames, institutions, places, methods, genes).
+                # NEVER auto-replace mid-sentence capitalized words with guessed English words.
+                # If pyspellchecker has an edit-distance candidate:
+                candidates = self.checker.candidates(w_lower)
+                correction = self.checker.correction(w_lower)
+                if correction and correction in self.checker.word_frequency and len(candidates) == 1:
+                    # Downgrade to review suggestion instead of auto-fixing
+                    results.append(RuleResult(
+                        rule_id="LANG_TYPO",
+                        status="Review",
+                        message=f"Unrecognized capitalized term: '{word}'. Please verify if this is an intended proper noun or misspelling.",
+                        original=word,
+                        corrected=_preserve_case(word, correction),
+                        fix_id=str(uuid.uuid4()),
+                        category="Spelling",
+                        severity="Warning",
+                        accepted=False,
+                        char_start=m.start(),
+                        char_end=m.end()
+                    ))
+                continue
+
+            # Ordinary lowercase prose or sentence-initial capitalized word
+            candidates = self.checker.candidates(w_lower)
+            if not candidates:
+                continue
+            correction = self.checker.correction(w_lower)
+            if correction and correction != w_lower:
+                if correction not in self.checker.word_frequency:
+                    continue
+
+                corrected = _preserve_case(word, correction)
+                # At sentence start, verify the candidate is a standard high-frequency English word
+                # (e.g. Teh -> The, Recieve -> Receive), not an author surname being corrupted
+                freq = self.checker.word_frequency[correction]
+                if is_sentence_init and freq < 500:
+                    results.append(RuleResult(
+                        rule_id="LANG_TYPO",
+                        status="Review",
+                        message=f"Uncertain spelling at sentence start: '{word}' → '{corrected}'? Please verify.",
+                        original=word,
+                        corrected=corrected,
+                        fix_id=str(uuid.uuid4()),
+                        category="Spelling",
+                        severity="Warning",
+                        accepted=False,
+                        char_start=m.start(),
+                        char_end=m.end()
+                    ))
+                else:
+                    results.append(RuleResult(
+                        rule_id="LANG_TYPO",
+                        status="Auto-fixed",
+                        message=f"Likely typo detected: '{word}' → '{corrected}'",
+                        original=word,
+                        corrected=corrected,
+                        fix_id=str(uuid.uuid4()),
+                        category="Spelling",
+                        severity="Error",
+                        char_start=m.start(),
+                        char_end=m.end()
+                    ))
 
         if not dry_run and results:
-            fixed_map = {r.original.lower(): r.corrected for r in results}
-            def _typo_replacer(m):
-                w = m.group(0)
-                if _span_is_protected(m.start(), m.end(), protected_spans):
-                    return w
-                return fixed_map.get(w.lower(), w)
-            new_text = word_pattern.sub(_typo_replacer, new_text)
+            fixed_map = {r.original.lower(): r.corrected for r in results if r.status == "Auto-fixed" and r.corrected}
+            if fixed_map:
+                def _typo_replacer(m):
+                    w = m.group(0)
+                    if _span_is_protected(m.start(), m.end(), protected_spans):
+                        return w
+                    return fixed_map.get(w.lower(), w)
+                new_text = word_pattern.sub(_typo_replacer, new_text)
 
         return new_text, results
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -685,8 +899,18 @@ class GeneralSpellChecker(BaseHandler):
 # ─────────────────────────────────────────────────────────────────────────────
 
 class GrammarHandler(BaseHandler):
-    def __init__(self, target_language: str, config: Dict[str, Any]):
+    def __init__(
+        self,
+        target_language: str,
+        config: Dict[str, Any],
+        protected_words: Optional[List[str]] = None,
+        document_proper_nouns: Optional[Set[str]] = None,
+        document_author_names: Optional[Set[str]] = None,
+    ):
         super().__init__(target_language, config)
+        self.protected_words: Set[str] = set(w.lower() for w in (protected_words or []))
+        self.document_proper_nouns: Set[str] = set(w.lower() for w in (document_proper_nouns or []))
+        self.document_author_names: Set[str] = set(document_author_names or [])
         try:
             # Map internal engine codes to language_tool_python codes
             tl = target_language.lower()
@@ -701,6 +925,16 @@ class GrammarHandler(BaseHandler):
         except Exception as e:
             print(f"Failed to initialize LanguageTool: {e}")
             self.tool = None
+
+    def set_document_context(
+        self,
+        document_proper_nouns: Set[str],
+        document_author_names: Optional[Set[str]] = None
+    ):
+        """Updates GrammarHandler with document-level proper nouns and candidate author names."""
+        self.document_proper_nouns.update(w.lower() for w in document_proper_nouns)
+        if document_author_names:
+            self.document_author_names.update(document_author_names)
 
     def apply(
         self,
@@ -717,24 +951,39 @@ class GrammarHandler(BaseHandler):
             new_text = text
             protected_spans = _build_protected_spans(para)
 
-            unprotected_matches = [
-                match for match in matches
-                if not _span_is_protected(
-                    match.offset, match.offset + match.error_length, protected_spans
-                )
-            ]
+            unprotected_matches = []
+            for match in matches:
+                # Check protected run spans
+                if _span_is_protected(match.offset, match.offset + match.error_length, protected_spans):
+                    continue
+
+                matched_text = text[match.offset:match.offset + match.error_length]
+                w_low = matched_text.lower()
+
+                # Guard: if LanguageTool flags a dictionary spelling rule (e.g. MORFOLOGIK),
+                # do not flag proper nouns, acronyms, mixed-case technical terms, or author name typos
+                # (which are handled by LANG_TYPO_AUTHOR)
+                if "MORFOLOGIK" in match.rule_id or "SPELL" in match.rule_id:
+                    if (
+                        w_low in self.document_proper_nouns
+                        or w_low in self.protected_words
+                        or matched_text.isupper()
+                        or MIXED_CASE_PATTERN.match(matched_text)
+                        or _is_author_typo(matched_text, self.document_author_names)
+                    ):
+                        continue
+
+                unprotected_matches.append((match, matched_text))
+
 
             if unprotected_matches:
-                if not dry_run:
-                    new_text = self.tool.correct(text)
-
-                for match in unprotected_matches:
+                for match, matched_text in unprotected_matches:
                     corrected_word = match.replacements[0] if match.replacements else "N/A"
                     results.append(RuleResult(
                         rule_id=f"LANG_GRAMMAR_{match.rule_id}",
                         status="Auto-fixed",
                         message=match.message,
-                        original=text[match.offset:match.offset + match.error_length],
+                        original=matched_text,
                         corrected=corrected_word,
                         fix_id=str(uuid.uuid4()),
                         category="Grammar",
@@ -743,11 +992,22 @@ class GrammarHandler(BaseHandler):
                         char_end=match.offset + match.error_length
                     ))
 
+                if not dry_run:
+                    # Apply only validated corrections from right to left to preserve offsets
+                    sorted_matches = sorted(unprotected_matches, key=lambda x: x[0].offset, reverse=True)
+                    for match, matched_text in sorted_matches:
+                        if match.replacements:
+                            rep = match.replacements[0]
+                            start = match.offset
+                            end = match.offset + match.error_length
+                            new_text = new_text[:start] + rep + new_text[end:]
+
         except Exception as e:
             print(f"LanguageTool error during processing: {e}")
             return text, []
             
         return new_text, results
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # GeminiLLMHandler
@@ -1051,8 +1311,183 @@ JSON FORMAT ONLY:
                 "reason": f"[API_FAILURE] {error_class}: {api_message}"
             }
 
+    def classify_proper_nouns_batch(
+        self,
+        candidates: List[Dict[str, str]]
+    ) -> Dict[str, Dict[str, Any]]:
+        """
+        Batched classification of uncertain words using Gemini in their surrounding context.
+        Each candidate item: {"word": str, "context": str}
+        Returns mapping:
+        {
+            word.lower(): {
+                "word": str,
+                "is_proper_noun": bool,
+                "is_genuine_typo": bool,
+                "suggested_correction": Optional[str],
+                "confidence": float,
+                "reason": str
+            }
+        }
+        """
+        if not candidates:
+            return {}
+
+        results: Dict[str, Dict[str, Any]] = {}
+        missing_candidates: List[Dict[str, str]] = []
+
+        condition_id = "PROPER_NOUN_CLASSIFICATION"
+        _MODEL = "gemini-2.0-flash"
+
+        # 1. Lookup in AnalysisTracker cache if document_id is present
+        if self.document_id:
+            try:
+                from journal_engine.tracking.tracker import AnalysisTracker
+                cache_items = [
+                    {"id": f"pn_{c['word'].lower()}", "text": c.get("context", c["word"])}
+                    for c in candidates
+                ]
+                cached_map, missing_items = AnalysisTracker.lookup_cached_records(
+                    document_id=self.document_id,
+                    items=cache_items,
+                    condition_id=condition_id,
+                    condition_version=self.condition_version,
+                )
+                missing_keys = {m["id"] for m in missing_items}
+                for c in candidates:
+                    cid = f"pn_{c['word'].lower()}"
+                    if cid in cached_map and cached_map[cid]:
+                        cached_entry = cached_map[cid]
+                        if isinstance(cached_entry, list) and len(cached_entry) > 0:
+                            cached_entry = cached_entry[0]
+                        if isinstance(cached_entry, dict):
+                            results[c["word"].lower()] = cached_entry
+                    else:
+                        missing_candidates.append(c)
+            except Exception as e:
+                logger.debug("Proper noun cache lookup failed: %s", e)
+                missing_candidates = candidates
+        else:
+            missing_candidates = candidates
+
+        if not missing_candidates or self.client is None or genai_types is None:
+            return results
+
+        # Deduplicate missing candidates by word.lower()
+        unique_missing: Dict[str, Dict[str, str]] = {}
+        for c in missing_candidates:
+            w_low = c["word"].lower()
+            if w_low not in unique_missing:
+                unique_missing[w_low] = c
+
+        missing_list = list(unique_missing.values())
+        batch_size = 20
+
+        for i in range(0, len(missing_list), batch_size):
+            chunk = missing_list[i:i + batch_size]
+            prompt_items = [
+                {"id": f"pn_{item['word'].lower()}", "word": item["word"], "context": item.get("context", "")}
+                for item in chunk
+            ]
+
+            prompt = f"""
+You are an expert academic copy editor and linguistic validator.
+Your task is to classify whether each candidate word from a scholarly manuscript is:
+1. A valid PROPER NOUN (researcher/author surname, person name, institution, geographical location, software tool, product, organism genus/species, or technical eponym like Navier, Markov, Lyapunov, Buderim, UniSC, Swinburne).
+OR
+2. A GENUINE TYPO (misspelling of a regular English word, e.g. "recieve" -> "receive", "teh" -> "the", "accomodate" -> "accommodate", or an obvious typographical error in an author name).
+
+Input Candidate Words and Context:
+{json.dumps(prompt_items, indent=2)}
+
+Guidelines:
+- If a word is an author surname (e.g. Harish, Patankar, Vaswani, Szymanski), an institution (e.g. UniSC, Buderim), a location, or specialized academic terminology, classify as:
+  "is_proper_noun": true, "is_genuine_typo": false, "suggested_correction": null
+- If a word is an ordinary prose typo (even if capitalized at the beginning of a sentence, like "Teh" or "Recieve"), classify as:
+  "is_proper_noun": false, "is_genuine_typo": true, "suggested_correction": "<correct word>"
+- If uncertain, set "confidence" lower and provide a concise reason.
+
+Output Format: JSON array of objects only:
+[
+  {{
+    "id": "pn_<word>",
+    "word": "<original word>",
+    "is_proper_noun": true,
+    "is_genuine_typo": false,
+    "suggested_correction": null,
+    "confidence": 0.95,
+    "reason": "<concise explanation>"
+  }}
+]
+"""
+            max_retries = 2
+            for attempt in range(max_retries):
+                try:
+                    response = self.client.models.generate_content(
+                        model=_MODEL,
+                        contents=prompt,
+                        config=genai_types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                        )
+                    )
+                    raw_text = (response.text or "").strip()
+                    if raw_text.startswith("```json"):
+                        raw_text = raw_text.replace("```json", "", 1).replace("```", "").strip()
+                    elif raw_text.startswith("```"):
+                        raw_text = raw_text.replace("```", "", 1).replace("```", "").strip()
+
+                    parsed_list = json.loads(raw_text)
+                    if isinstance(parsed_list, list):
+                        records_to_cache: Dict[str, List[Dict[str, Any]]] = {}
+                        batch_items_for_tracker = []
+
+                        for entry in parsed_list:
+                            w = entry.get("word", "")
+                            w_low = w.lower() if w else ""
+                            if not w_low:
+                                eid = entry.get("id", "")
+                                if eid.startswith("pn_"):
+                                    w_low = eid[3:]
+                            if w_low:
+                                results[w_low] = entry
+                                cid = f"pn_{w_low}"
+                                records_to_cache[cid] = [entry]
+                                ctx = next((it["context"] for it in chunk if it["word"].lower() == w_low), w)
+                                batch_items_for_tracker.append({"id": cid, "text": ctx})
+
+                        if self.document_id and records_to_cache:
+                            try:
+                                from journal_engine.tracking.tracker import AnalysisTracker
+                                AnalysisTracker.record_completed_batch(
+                                    document_id=self.document_id,
+                                    batch_items=batch_items_for_tracker,
+                                    results_by_id=records_to_cache,
+                                    condition_id=condition_id,
+                                    condition_version=self.condition_version,
+                                    model_name=_MODEL,
+                                )
+                            except Exception as e:
+                                logger.debug("Failed to cache proper noun classification: %s", e)
+                        break
+
+                except Exception as e:
+                    error_class = e.__class__.__name__
+                    status_code = getattr(e, "code", "N/A")
+                    api_message = getattr(e, "message", str(e))
+                    logger.warning(
+                        "Gemini proper noun classification failed [%s] HTTP=%s model=%s: %s",
+                        error_class, status_code, _MODEL, api_message
+                    )
+                    if attempt < max_retries - 1:
+                        time.sleep(2 * (attempt + 1))
+                    else:
+                        break
+
+        return results
+
     @staticmethod
     def validate_copy_editing_scope(
+
         original: str, revised: str, explanation: Optional[str] = None
     ) -> Tuple[bool, str, Optional[str]]:
         """

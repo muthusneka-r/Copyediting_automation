@@ -6,40 +6,64 @@ class ContextScanner:
     def __init__(self):
         # Regex patterns for protected contexts
         self.url_pattern = re.compile(r'https?://(?:[-\w.]|(?:%[\da-fA-F]{2}))+')
-        self.citation_pattern = re.compile(r'\([A-Za-z]+ et al\., \d{4}|\([A-Za-z]+, \d{4}\)')
         self.email_pattern = re.compile(r'[\w\.-]+@[\w\.-]+')
+        # Comprehensive citation patterns for parenthetical and narrative citations
+        self.paren_citation_pattern = re.compile(
+            r'\([A-Za-z\u00c0-\u017f\-]+(?:\s*(?:,|&|and|et\s+al\.?)\s*[A-Za-z\u00c0-\u017f\-]+)*\s*,?\s*(?:19\d{2}|20\d{2}|n\.d\.)[^)]*\)'
+        )
+        self.narrative_citation_pattern = re.compile(
+            r'\b[A-Z][a-zA-Z\u00c0-\u017f\-]+(?:\s*(?:&|and|et\s+al\.?)\s*[A-Z][a-zA-Z\u00c0-\u017f\-]+)*\s*\(\s*(?:19\d{2}|20\d{2}|n\.d\.)[^)]*\)'
+        )
 
     def scan_paragraph(self, para: Paragraph):
         """
         Flags individual runs based on context.
-        Operates at run-level so only the specific run carrying a URL/citation
-        is protected — not the whole paragraph.
+        Operates at run-level so only the specific runs carrying a URL or citation
+        are protected — not the whole paragraph.
         """
         in_quote = False
+        p_text = para.text or ""
 
+        citation_spans = []
+        for m in self.paren_citation_pattern.finditer(p_text):
+            citation_spans.append((m.start(), m.end()))
+        for m in self.narrative_citation_pattern.finditer(p_text):
+            citation_spans.append((m.start(), m.end()))
+
+        offset = 0
         for run in para.runs:
-            text = run.text
+            run_len = len(run.text)
+            r_start = offset
+            r_end = offset + run_len
+            offset += run_len
 
             # Quote tracking: toggle on odd number of quote characters
-            quote_chars = text.count('"') + text.count("'")
+            quote_chars = run.text.count('"') + run.text.count("'")
             if quote_chars % 2 != 0:
                 in_quote = not in_quote
                 run.is_quote = True
             elif in_quote:
                 run.is_quote = True
 
-            if self.url_pattern.search(text) or self.email_pattern.search(text):
+            if self.url_pattern.search(run.text) or self.email_pattern.search(run.text):
                 run.is_url = True
                 run.is_protected = True
 
-            if self.citation_pattern.search(text):
+            is_cit_run = False
+            for cs, ce in citation_spans:
+                overlap = max(0, min(r_end, ce) - max(r_start, cs))
+                if run_len > 0 and (overlap >= 0.75 * run_len or (cs <= r_start and r_end <= ce)):
+                    is_cit_run = True
+                    break
+            if is_cit_run:
                 run.is_citation = True
                 run.is_protected = True
 
-        # Mark all runs protected for headings and reference paragraphs
+
+        # Mark all runs protected for headings, reference paragraphs, and author bylines
         # so spelling/grammar handlers don't mutate proper nouns, technical
         # terms, or formatted reference strings.
-        if para.is_heading or para.is_reference:
+        if para.is_heading or para.is_reference or p_text.strip().startswith("<Auth>"):
             for run in para.runs:
                 run.is_protected = True
 
@@ -50,3 +74,4 @@ class ContextScanner:
         """
         for para in dom.raw_paragraphs:
             self.scan_paragraph(para)
+
