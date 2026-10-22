@@ -39,8 +39,8 @@
       "category": "Punctuation",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Contractions (Dr, Mr, Ltd, St) should not have full points (UniSC §4.4).",
-      "pattern": "\\b(Dr|Mr|Mrs|Ms|Ltd|St)\\.\\s",
+      "description": "Contractions (Dr, Mr, Ltd, St) should not have full points, preserving sentence terminators (UniSC §4.4).",
+      "pattern": "\\b(Dr|Mr|Mrs|Ms|Ltd|St)\\.\\s+",
       "replacement": "\\g<1> "
     },
     {
@@ -55,20 +55,20 @@
     {
       "rule_id": "DATA_PLURAL",
       "category": "Grammar",
-      "severity": "Warning",
-      "auto_fix": true,
-      "description": "'Data' is plural; use 'data are', not 'data is'.",
-      "pattern": "\\bdata\\s+is\\b",
-      "replacement": "data are"
+      "severity": "Suggestion",
+      "auto_fix": false,
+      "description": "'Data' may take a singular verb when referring to a collective unit, or plural for discrete items (UniSC §4.6). Check for consistent usage.",
+      "pattern": "(?i)\\bdata\\s+is\\b",
+      "replacement": ""
     },
     {
       "rule_id": "DATA_PLURAL_PAST",
       "category": "Grammar",
-      "severity": "Warning",
-      "auto_fix": true,
-      "description": "'Data' is plural; use 'data were', not 'data was'.",
-      "pattern": "\\bdata\\s+was\\b",
-      "replacement": "data were"
+      "severity": "Suggestion",
+      "auto_fix": false,
+      "description": "'Data' may take a singular verb when referring to a collective unit, or plural for discrete items (UniSC §4.6). Check for consistent usage.",
+      "pattern": "(?i)\\bdata\\s+was\\b",
+      "replacement": ""
     },
     {
       "rule_id": "DECADES_APOSTROPHE",
@@ -84,8 +84,8 @@
       "category": "Symbols",
       "severity": "Error",
       "auto_fix": true,
-      "description": "Use '%' symbol instead of 'per cent' or 'percent'. UniSC §4.7 – use numerals with per cent.",
-      "pattern": "(?i)\\b(per cent|percent)\\b",
+      "description": "Use '%' symbol with numerals instead of 'per cent' or 'percent'. UniSC §4.7.",
+      "pattern": "(?i)(?<=\\d)\\s*(?:per cent|percent)\\b",
       "replacement": "%"
     },
     {
@@ -156,18 +156,18 @@
       "category": "Formatting",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Cite figures as 'figure N', not abbreviated 'fig. N' or 'Fig. N'.",
-      "pattern": "\\bfig\\.?\\s*(\\d+)",
-      "replacement": "figure \\1"
+      "description": "Figure citations must use 'Figure N' at sentence start and 'figure N' mid-sentence (UniSC §1, §4.2).",
+      "pattern": "(?i)\\b(?:fig\\.?|figure)\\s*(\\d+(?:\\.\\d+)?)",
+      "replacement": "figure \\g<1>"
     },
     {
       "rule_id": "TABLE_CITATION_FORMAT",
       "category": "Formatting",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Cite tables as 'table N', not abbreviated 'tab. N' or 'Tab. N'.",
-      "pattern": "\\btab\\.?\\s*(\\d+)",
-      "replacement": "table \\1"
+      "description": "Table citations must use 'Table N' at sentence start and 'table N' mid-sentence (UniSC §1, §4.2).",
+      "pattern": "(?i)\\b(?:tab\\.?|table)\\s*(\\d+(?:\\.\\d+)?)",
+      "replacement": "table \\g<1>"
     },
     {
       "rule_id": "EM_DASH_TO_EN_DASH",
@@ -201,8 +201,8 @@
       "category": "Formatting",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Do not place a period after a figure or table number label: 'figure 6.2' not 'figure 6.2.' UniSC §4.15.",
-      "pattern": "(?i)\\b(figure|table)\\s+(\\d+(?:\\.\\d+)?)\\.(?!\\d)",
+      "description": "Do not place a period after a figure or table caption label: 'Figure 6.2' not 'Figure 6.2.' UniSC §4.15.",
+      "pattern": "(?i)^\\s*(figure|table)\\s+(\\d+(?:\\.\\d+)?)\\.(?=[\\s:]|$)",
       "replacement": "\\g<1> \\g<2>"
     },
     {
@@ -210,8 +210,8 @@
       "category": "Numbers & Units",
       "severity": "Warning",
       "auto_fix": true,
-      "description": "Decimal values must be preceded by a zero: '0.5' not '.5'. UniSC §4.7.",
-      "pattern": "(?<![\\d])\\.(\\d)",
+      "description": "Decimal values must be preceded by a zero ('0.5' not '.5'), except statistical and calibre values. UniSC §4.7.",
+      "pattern": "(?<![\\d.])\\.(\\d+)",
       "replacement": "0.\\g<1>"
     },
     {
@@ -220,7 +220,7 @@
       "severity": "Warning",
       "auto_fix": true,
       "description": "Do not hyphenate -ly adverbs: 'highly regarded' not 'highly-regarded'. UniSC §6.5.",
-      "pattern": "\\b(\\w+ly)-(\\w+)",
+      "pattern": "(?i)\\b(?!(?:family|early|daily|weekly|monthly|yearly|belly|jelly|lily|silly|folly|friendly|timely|costly|lively|orderly|ugly|lonely|deadly|holy|oily|supply|apply|reply|rely|fly|ply|ally)\\b)(\\w+ly)-(\\w+)",
       "replacement": "\\g<1> \\g<2>"
     },
     {

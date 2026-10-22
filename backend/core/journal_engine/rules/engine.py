@@ -148,6 +148,24 @@ def _recompute_spans_for_text(
     return spans
 
 
+def _is_sentence_start(text: str, start_pos: int) -> bool:
+    """Return True if start_pos is at the beginning of a sentence."""
+    prefix = text[:start_pos].rstrip()
+    if not prefix:
+        return True
+    cleaned = prefix
+    while cleaned and cleaned[-1] in '“"‘\'':
+        cleaned = cleaned[:-1].rstrip()
+    if not cleaned:
+        return True
+    if cleaned[-1] in '.!?':
+        lower_cleaned = cleaned.lower()
+        if any(lower_cleaned.endswith(abbr) for abbr in ("e.g.", "i.e.", "cf.", "vs.", "etc.")):
+            return False
+        return True
+    return False
+
+
 class RuleEngine:
     def __init__(self, config_path: str):
         if not os.path.exists(config_path):
@@ -165,9 +183,13 @@ class RuleEngine:
         self.rule_map: Dict[str, RuleConfig] = {r.rule_id: r for r in self.rules}
         # Load top-level config keys (e.g. abstract word count thresholds)
         self.config_meta: Dict[str, Any] = self._load_config_meta(config_path)
-        # No custom handlers — SPELLING_UK is now handled by LanguageEngine.SpellingHandler
-        # which uses the full spelling.json word list + suffix rules
         self.custom_handlers: Dict[str, Callable] = {}
+        if "unisc" in self.config_path.lower():
+            self.custom_handlers["FIG_CITATION_FORMAT"] = self._handle_unisc_fig_citation
+            self.custom_handlers["TABLE_CITATION_FORMAT"] = self._handle_unisc_table_citation
+            self.custom_handlers["UNISC_WEEK_TO_MODULE_SINGULAR"] = self._handle_unisc_week_to_module
+            self.custom_handlers["CONTRACTION_PERIODS"] = self._handle_unisc_contraction_periods
+            self.custom_handlers["DECIMAL_LEADING_ZERO"] = self._handle_unisc_decimal_leading_zero
 
     def _load_rules(self, path: str) -> List[RuleConfig]:
         try:
@@ -242,6 +264,299 @@ class RuleEngine:
             ))
         return results
 
+    def _handle_unisc_fig_citation(
+        self, text: str, rule: RuleConfig,
+        protected_spans: Optional[List[Tuple[int, int]]] = None
+    ) -> List[RuleResult]:
+        protected_spans = protected_spans or []
+        if not rule.pattern:
+            return []
+        compiled = re.compile(rule.pattern)
+        matches = [m for m in compiled.finditer(text) if not _match_in_protected(m, protected_spans)]
+        results = []
+        for m in matches:
+            num = m.group(1)
+            is_start = _is_sentence_start(text, m.start())
+            target = f"Figure {num}" if is_start else f"figure {num}"
+            original = m.group(0)
+            if original != target:
+                results.append(RuleResult(
+                    rule_id=rule.rule_id,
+                    status="Auto-fixed" if rule.auto_fix else "Fail",
+                    message=rule.description or f"Applied citation casing fix for {rule.rule_id}",
+                    original=original,
+                    corrected=target if rule.auto_fix else "",
+                    category=rule.category,
+                    severity=rule.severity,
+                    char_start=m.start(),
+                    char_end=m.end()
+                ))
+        return results
+
+    def _handle_unisc_table_citation(
+        self, text: str, rule: RuleConfig,
+        protected_spans: Optional[List[Tuple[int, int]]] = None
+    ) -> List[RuleResult]:
+        protected_spans = protected_spans or []
+        if not rule.pattern:
+            return []
+        compiled = re.compile(rule.pattern)
+        matches = [m for m in compiled.finditer(text) if not _match_in_protected(m, protected_spans)]
+        results = []
+        for m in matches:
+            num = m.group(1)
+            is_start = _is_sentence_start(text, m.start())
+            target = f"Table {num}" if is_start else f"table {num}"
+            original = m.group(0)
+            if original != target:
+                results.append(RuleResult(
+                    rule_id=rule.rule_id,
+                    status="Auto-fixed" if rule.auto_fix else "Fail",
+                    message=rule.description or f"Applied citation casing fix for {rule.rule_id}",
+                    original=original,
+                    corrected=target if rule.auto_fix else "",
+                    category=rule.category,
+                    severity=rule.severity,
+                    char_start=m.start(),
+                    char_end=m.end()
+                ))
+        return results
+
+    def _handle_unisc_contraction_periods(
+        self, text: str, rule: RuleConfig,
+        protected_spans: Optional[List[Tuple[int, int]]] = None
+    ) -> List[RuleResult]:
+        protected_spans = protected_spans or []
+        pattern = re.compile(rule.pattern or r'\b(Dr|Mr|Mrs|Ms|Ltd|St)\.\s+')
+        matches = [m for m in pattern.finditer(text) if not _match_in_protected(m, protected_spans)]
+        results = []
+        for m in matches:
+            contraction = m.group(1)
+            start, end = m.start(), m.end()
+            prefix = text[max(0, start - 40):start]
+            suffix = text[end:min(len(text), end + 40)]
+            lower_prefix = prefix.lower()
+
+            if contraction in ("Dr", "Mr", "Mrs", "Ms"):
+                original = m.group(0)
+                spaces = original[len(contraction) + 1:]
+                target = f"{contraction}{spaces}"
+                results.append(RuleResult(
+                    rule_id=rule.rule_id,
+                    status="Auto-fixed" if rule.auto_fix else "Fail",
+                    message=rule.description or f"Applied contraction fix for {rule.rule_id}",
+                    original=original,
+                    corrected=target if rule.auto_fix else "",
+                    category=rule.category,
+                    severity=rule.severity,
+                    char_start=start,
+                    char_end=end
+                ))
+            elif contraction == "Ltd":
+                # Ltd: only auto-fix mid-sentence (followed by lowercase).
+                # If followed by uppercase or end of text, period is sentence terminator.
+                if suffix and suffix[0].islower():
+                    original = m.group(0)
+                    spaces = original[len(contraction) + 1:]
+                    target = f"{contraction}{spaces}"
+                    results.append(RuleResult(
+                        rule_id=rule.rule_id,
+                        status="Auto-fixed" if rule.auto_fix else "Fail",
+                        message=rule.description or f"Applied contraction fix for {rule.rule_id}",
+                        original=original,
+                        corrected=target if rule.auto_fix else "",
+                        category=rule.category,
+                        severity=rule.severity,
+                        char_start=start,
+                        char_end=end
+                    ))
+            elif contraction == "St":
+                # St can mean Saint or Street.
+                # Must NOT auto-fix when:
+                # - Preceded by an ordinal or number (e.g., 5th St., 42nd St.)
+                # - Preceded by a capitalized street name / road noun (e.g., High St., Main St., Wall St.)
+                # - Followed by lowercase (e.g., Walk down 5th St. quietly.)
+                # - Followed by a sentence starter (e.g., Main St. They moved in 2020.)
+                # - Preceded by road prepositions (e.g., down St., along St., on St.)
+                is_street = False
+                if re.search(r'\b(?:\d+(?:st|nd|rd|th)?|[A-Z][a-z]+)\s+$', prefix):
+                    is_street = True
+                elif not suffix or suffix[0].islower():
+                    is_street = True
+
+                if is_street:
+                    continue
+
+                is_sentence_starter = bool(re.search(
+                    r'^(?:The|They|Their|There|This|These|Those|It|Its|He|She|We|You|In|On|At|For|With|When|While|Where|However|Moreover|Therefore|Then|Later|Now|Next|As)\b',
+                    suffix
+                ))
+                if is_sentence_starter:
+                    continue
+
+                if re.search(r'\b(?:down|along|on|corner\s+of)\s+$', lower_prefix):
+                    continue
+
+                if suffix and suffix[0].isupper():
+                    original = m.group(0)
+                    spaces = original[len(contraction) + 1:]
+                    target = f"{contraction}{spaces}"
+                    results.append(RuleResult(
+                        rule_id=rule.rule_id,
+                        status="Auto-fixed" if rule.auto_fix else "Fail",
+                        message=rule.description or f"Applied contraction fix for {rule.rule_id}",
+                        original=original,
+                        corrected=target if rule.auto_fix else "",
+                        category=rule.category,
+                        severity=rule.severity,
+                        char_start=start,
+                        char_end=end
+                    ))
+        return results
+
+    def _handle_unisc_decimal_leading_zero(
+        self, text: str, rule: RuleConfig,
+        protected_spans: Optional[List[Tuple[int, int]]] = None
+    ) -> List[RuleResult]:
+        protected_spans = protected_spans or []
+        pattern = re.compile(r'(?<![\d.])\.(\d+)')
+        matches = [m for m in pattern.finditer(text) if not _match_in_protected(m, protected_spans)]
+        results = []
+        for m in matches:
+            start, end = m.start(), m.end()
+            digits = m.group(1)
+            prefix = text[max(0, start - 60):start]
+            suffix = text[end:min(len(text), end + 60)]
+            lower_prefix = prefix.lower()
+            lower_suffix = suffix.lower()
+
+            # 1. Firearm calibre exceptions (UniSC §4.7: firearm calibres: .303 rifle)
+            if re.search(r'^\s*(?:calibre|caliber|rifle|revolver|pistol|cartridge|round|bullet|gun|special|magnum|ammo|ammunition)\b', lower_suffix):
+                continue
+            if re.search(r'\b(?:calibre|caliber|rifle|revolver|pistol|cartridge|round|bullet|gun|special)\b', lower_prefix):
+                continue
+
+            # 2. Statistical notation exceptions (UniSC §4.7: values that cannot exceed 1, p values, correlation coefficients r, alpha, beta)
+            is_statistical = False
+            if re.search(r'[=<>~±≤≥]\s*[-–—−]?\s*$', prefix) or re.search(r'[-–—−]\s*$', prefix):
+                is_statistical = True
+            elif re.search(r'\b[prtzdfb]\s*(?:[=<>~±≤≥]|is|was|were|equals?|of)\s*[-–—−]?\s*$', lower_prefix):
+                is_statistical = True
+            elif re.search(r'\b(?:p[- ]?values?|alpha|beta|eta|phi|rho|lambda|omega|significance(?:\s+level)?|odds\s+ratios?|hazard\s+ratios?|risk\s+ratios?|correlations?|coefficients?|confidence\s+intervals?|\bci\b|\bse\b|standard\s+errors?|effect\s+size|regression|anova|ancova|t[- ]?tests?|chi[- ]?square|z[- ]?score)\b', lower_prefix):
+                is_statistical = True
+
+            if is_statistical:
+                continue
+
+            # 3. Ordinary decimal vs ambiguous
+            is_ordinary = False
+            if re.search(r'^\s*(?:%|percent|per\s+cent|metres?|meters?|m\b|cm\b|mm\b|km\b|grams?|g\b|kg\b|mg\b|litres?|liters?|l\b|ml\b|seconds?|sec\b|s\b|minutes?|min\b|hours?|hr\b|h\b|days?|weeks?|months?|years?|dollars?|\$|cents?|degrees?|°|volts?|v\b|watts?|w\b|hz\b|ohms?|points?|pts?|items?|units?|participants?|respondents?|cases?|fold|times)\b', lower_suffix):
+                is_ordinary = True
+            elif re.search(r'\b(?:length|distance|height|width|weight|mass|volume|speed|duration|dose|dosage|amount|quantity|size|scale|rate|value|number|reading|factor|total|measured|increased|decreased|exceeded|fell|rose|dropped|averaged|weighed|lasted|is|was|were|are|be|of|to|by|at|between|around|about|approximately)\b', lower_prefix):
+                is_ordinary = True
+
+            original = m.group(0)
+            corrected = f"0.{digits}"
+
+            if is_ordinary and rule.auto_fix:
+                results.append(RuleResult(
+                    rule_id=rule.rule_id,
+                    status="Auto-fixed",
+                    message=rule.description or f"Applied leading zero fix for {rule.rule_id}",
+                    original=original,
+                    corrected=corrected,
+                    category=rule.category,
+                    severity=rule.severity,
+                    char_start=start,
+                    char_end=end
+                ))
+            else:
+                # Ambiguous or non-auto-fix: emit suggestion without altering text
+                results.append(RuleResult(
+                    rule_id=rule.rule_id,
+                    status="Fail",
+                    message="Decimal values should be preceded by a zero ('0.5' not '.5'), unless statistical/calibre (UniSC §4.7).",
+                    original=original,
+                    corrected="",
+                    category=rule.category,
+                    severity="Suggestion",
+                    char_start=start,
+                    char_end=end
+                ))
+        return results
+
+    def _handle_unisc_week_to_module(
+        self, text: str, rule: RuleConfig,
+        protected_spans: Optional[List[Tuple[int, int]]] = None
+    ) -> List[RuleResult]:
+        protected_spans = protected_spans or []
+        if not rule.pattern:
+            return []
+        compiled = re.compile(rule.pattern)
+        matches = [m for m in compiled.finditer(text) if not _match_in_protected(m, protected_spans)]
+        results = []
+        for m in matches:
+            start, end = m.start(), m.end()
+            num = m.group(1)
+            prefix = text[max(0, start - 50):start]
+            suffix = text[end:min(len(text), end + 50)]
+            lower_prefix = prefix.lower()
+            lower_suffix = suffix.lower()
+
+            # 1. Timetable / calendar references (UniSC §1: Give 'week' an initial cap when referring to in-text)
+            is_timetable = False
+            if re.search(r'\b(?:due|submit|submitting|submitted|submission|closes?|closed|closing|opens?|opened|opening|finish|finishes|finished|finishing|complete|completes|completed|completing|start|starts|started|starting|deadline|census|timetable|schedule|scheduled)\b', lower_prefix):
+                is_timetable = True
+            elif re.search(r'\b(?:task|assignment|quiz|assessment|exam|test|session|webinar|tutorial|drop-in|workshop|class|meeting|break|holiday)\b', lower_prefix):
+                is_timetable = True
+            elif re.search(r'\b(?:by|before|after|until|during)\s+$', lower_prefix):
+                is_timetable = True
+            elif re.search(r'^\s*(?:session|live session|webinar|tutorial|drop-in|workshop|class|meeting|submission|deadline|break|holiday|census|timetable|schedule|quiz|assignment|task|assessment|exam|test|due|closes?|opens?)\b', lower_suffix):
+                is_timetable = True
+
+            if is_timetable:
+                continue
+
+            # 2. Clearly identified curriculum headings or explicit learning unit references
+            is_heading_or_curriculum = False
+            if re.match(r'^\s*Week\s*[-–—]?\s*\d+\s*(?:[:–—\-]|(?:overview|introduction|content|readings?|topics?|outcomes?|objectives?|materials?|summary|review|learning)\b)', text, re.IGNORECASE):
+                is_heading_or_curriculum = True
+            elif '-' in m.group(0):  # Week-3 compound
+                is_heading_or_curriculum = True
+            elif re.search(r'\b(?:examine|examined|cover|covered|explore|explored|study|studied|learn|learned|discuss|discussed|focus|presents?|introduces?|analysis|theory|form|concepts?|curriculum|syllabus)\b', lower_suffix):
+                is_heading_or_curriculum = True
+            elif re.search(r'\b(?:curriculum|course structure|module|unit|chapter)\b', lower_prefix):
+                is_heading_or_curriculum = True
+
+            target = f"Module {num}"
+            original = m.group(0)
+            if is_heading_or_curriculum and rule.auto_fix:
+                results.append(RuleResult(
+                    rule_id=rule.rule_id,
+                    status="Auto-fixed",
+                    message=rule.description or f"Applied fix for {rule.rule_id}",
+                    original=original,
+                    corrected=target,
+                    category=rule.category,
+                    severity=rule.severity,
+                    char_start=start,
+                    char_end=end
+                ))
+            else:
+                # Ambiguous running prose: suggestion only, no auto-fix
+                results.append(RuleResult(
+                    rule_id=rule.rule_id,
+                    status="Fail",
+                    message=rule.description or f"Check if 'Week {num}' refers to a course Module (UniSC §1).",
+                    original=original,
+                    corrected="",
+                    category=rule.category,
+                    severity="Suggestion",
+                    char_start=start,
+                    char_end=end
+                ))
+        return results
+
     def process_paragraph(
         self, para: Paragraph, para_index: int = -1, dry_run: bool = False,
         skip_rules: Optional[Set[str]] = None
@@ -299,13 +614,24 @@ class RuleEngine:
                         
                     results.append(res)
 
-                    if res.status == "Auto-fixed" and not dry_run:
-                        # Chain fixes: subsequent rules see already-corrected text
-                        if res.original and res.corrected and res.original in current_para_text:
-                            current_para_text = current_para_text.replace(res.original, res.corrected, 1)
-                        # Recompute protected spans from the updated text using char offsets
-                        # (run boundaries may shift after mutation; we re-derive from updated offset)
-                        protected_spans = _recompute_spans_for_text(para, current_para_text)
+            if not dry_run:
+                auto_fixes = [
+                    r for r in res_list
+                    if r.status == "Auto-fixed" and r.char_start >= 0 and r.char_end > r.char_start and r.corrected
+                ]
+                auto_fixes.sort(key=lambda x: x.char_start, reverse=True)
+                for r in auto_fixes:
+                    if current_para_text[r.char_start:r.char_end] == r.original:
+                        current_para_text = (
+                            current_para_text[:r.char_start] +
+                            r.corrected +
+                            current_para_text[r.char_end:]
+                        )
+                    elif r.original and r.original in current_para_text:
+                        current_para_text = current_para_text.replace(r.original, r.corrected, 1)
+
+                if auto_fixes:
+                    protected_spans = _recompute_spans_for_text(para, current_para_text)
 
         # Remove inline structural checks from process_paragraph —
         # they are now handled by validate_document's state machine.
@@ -330,6 +656,11 @@ class RuleEngine:
         """
         all_results = []
         active_skip_rules = set(skip_rules or set())
+
+        if not self.config_meta.get("require_abstract", True):
+            active_skip_rules.add("STRUCT_ABSTRACT_LENGTH")
+        if not self.config_meta.get("require_keywords", True):
+            active_skip_rules.add("STRUCT_KW_COUNT")
 
         # State flags for section detection
         next_is_abstract  = False
@@ -528,7 +859,7 @@ class RuleEngine:
                     continue
 
                 rule = self.rule_map.get(fix.rule_id)
-                if rule and rule.pattern and rule.replacement:
+                if rule and rule.rule_id not in self.custom_handlers and rule.pattern and rule.replacement:
                     # Regex-based fix — apply at text level respecting protected spans
                     compiled = re.compile(rule.pattern)
                     new_text = _sub_unprotected(

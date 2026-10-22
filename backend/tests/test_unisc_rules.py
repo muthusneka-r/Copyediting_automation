@@ -82,11 +82,18 @@ class TestSolidusYearSpan:
 # ─── Typography: Figures & Decimals ───────────────────────────────────────────
 
 class TestFigureNoPeriod:
-    def test_figure_period_removed(self, engine):
-        _check(engine, "See Figure 6.2. for the diagram.", "FIGURE_NO_PERIOD")
+    def test_caption_period_removed(self, engine):
+        r1 = _check(engine, "Figure 6.2. Overview of mesh.", "FIGURE_NO_PERIOD")
+        assert any(res.corrected == "Figure 6.2 Overview of mesh." or "Figure 6.2" in res.corrected for res in r1 if res.rule_id == "FIGURE_NO_PERIOD")
+        r2 = _check(engine, "Table 3. Demographics.", "FIGURE_NO_PERIOD")
+        assert any("Table 3" in res.corrected for res in r2 if res.rule_id == "FIGURE_NO_PERIOD")
 
-    def test_table_period_removed(self, engine):
-        _check(engine, "Refer to Table 3. below.", "FIGURE_NO_PERIOD")
+    def test_running_prose_period_preserved(self, engine):
+        # In running prose, the period after figure/table is sentence punctuation and must NOT be removed
+        results1 = _check(engine, "See figure 6.2. The next section explains this.")
+        assert "FIGURE_NO_PERIOD" not in [r.rule_id for r in results1]
+        results2 = _check(engine, "Refer to Table 3. Further details are given.")
+        assert "FIGURE_NO_PERIOD" not in [r.rule_id for r in results2]
 
     def test_no_period_ok(self, engine):
         results = _check(engine, "See Figure 6.2 for the diagram.")
@@ -96,20 +103,89 @@ class TestFigureNoPeriod:
 
 class TestDecimalLeadingZero:
     def test_missing_leading_zero(self, engine):
-        _check(engine, "The value is .5 of the total.", "DECIMAL_LEADING_ZERO")
+        r = _check(engine, "The value is .5 of the total.", "DECIMAL_LEADING_ZERO")
+        assert any("0.5" in res.corrected for res in r if res.rule_id == "DECIMAL_LEADING_ZERO")
 
     def test_with_leading_zero_ok(self, engine):
         results = _check(engine, "The value is 0.5 of the total.")
         ids = [r.rule_id for r in results]
         assert "DECIMAL_LEADING_ZERO" not in ids
 
+    def test_statistical_and_calibre_exceptions(self, engine):
+        # Statistical values (p < .05, r = .85) and firearm calibres (.303 rifle) must NOT have leading zero
+        res1 = _check(engine, "The result was significant, p < .05.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res1]
+        res2 = _check(engine, "Correlation was high, r = .85.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res2]
+        res3 = _check(engine, "Probability p = .01 was reported.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res3]
+        res4 = _check(engine, "They tested a .303 rifle and a .22 calibre weapon.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res4]
+        # Adversarial regressions: p-value in prose and negative correlation
+        res5 = _check(engine, "The p-value of .05 was used.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res5]
+        res6 = _check(engine, "The correlation was r = -.42 in the study.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res6]
+
+        # Live run check: ensure text is unchanged
+        for text in [
+            "The p-value of .05 was used.",
+            "A correlation of r = -.42 was noted.",
+            "They fired a .303 rifle."
+        ]:
+            p = Paragraph(id="p_stat", text=text, runs=[Run(text=text)], style_name="Normal")
+            engine.process_paragraph(p, dry_run=False)
+            assert p.text == text
+
+    def test_valid_ordinary_corrections(self, engine):
+        cases = [
+            ("The length was .5 metres.", "The length was 0.5 metres."),
+            ("Increased by .75 seconds.", "Increased by 0.75 seconds."),
+            ("A dose of .25 mg.", "A dose of 0.25 mg."),
+            ("We observed .12 grams.", "We observed 0.12 grams."),
+            ("The value is .5 of the total.", "The value is 0.5 of the total."),
+        ]
+        for original, expected in cases:
+            r = _check(engine, original, "DECIMAL_LEADING_ZERO")
+            assert any(res.status == "Auto-fixed" and res.corrected.startswith("0.") for res in r)
+            p = Paragraph(id="p_ord", text=original, runs=[Run(text=original)], style_name="Normal")
+            engine.process_paragraph(p, dry_run=False)
+            assert p.text == expected
+
 
 class TestHyphenAdverbLy:
     def test_ly_adverb_hyphen_removed(self, engine):
-        _check(engine, "This is a highly-regarded approach.", "HYPHEN_ADVERB_LY")
+        r = _check(engine, "This is a highly-regarded approach.", "HYPHEN_ADVERB_LY")
+        assert any("highly regarded" in res.corrected for res in r if res.rule_id == "HYPHEN_ADVERB_LY")
 
     def test_widely_accepted(self, engine):
-        _check(engine, "This is a widely-accepted standard.", "HYPHEN_ADVERB_LY")
+        r = _check(engine, "This is a widely-accepted standard.", "HYPHEN_ADVERB_LY")
+        assert any("widely accepted" in res.corrected for res in r if res.rule_id == "HYPHEN_ADVERB_LY")
+
+    def test_valid_compounds_preserved(self, engine):
+        # Compounds where the -ly word is not an adverb (e.g., family, early, friendly) must be preserved
+        res1 = _check(engine, "This is a family-owned business.")
+        assert "HYPHEN_ADVERB_LY" not in [r.rule_id for r in res1]
+        res2 = _check(engine, "An early-stage study was conducted.")
+        assert "HYPHEN_ADVERB_LY" not in [r.rule_id for r in res2]
+        res3 = _check(engine, "A user-friendly system was developed.")
+        assert "HYPHEN_ADVERB_LY" not in [r.rule_id for r in res3]
+        # Sentence-initial and capitalized cases
+        res4 = _check(engine, "Early-stage startups require sufficient investment.")
+        assert "HYPHEN_ADVERB_LY" not in [r.rule_id for r in res4]
+        res5 = _check(engine, "Family-owned businesses represent a large sector.")
+        assert "HYPHEN_ADVERB_LY" not in [r.rule_id for r in res5]
+
+        # Live run check: ensure text is unchanged
+        for text in [
+            "Early-stage startups need funding.",
+            "Family-owned businesses are common.",
+            "This is an early-stage project.",
+            "We visited a family-owned shop."
+        ]:
+            para = Paragraph(id="p_ly", text=text, runs=[Run(text=text)], style_name="Normal")
+            engine.process_paragraph(para, dry_run=False)
+            assert para.text == text
 
     def test_no_hyphen_ok(self, engine):
         results = _check(engine, "This is a highly regarded approach.")
@@ -183,10 +259,30 @@ class TestDegreeSymbolSpace:
 
 class TestDataPlural:
     def test_data_is(self, engine):
-        _check(engine, "The data is collected from experiments.", "DATA_PLURAL")
+        results = _check(engine, "The data is collected from experiments.", "DATA_PLURAL")
+        data_res = [r for r in results if r.rule_id == "DATA_PLURAL"][0]
+        assert data_res.severity == "Suggestion"
+        # Must not auto-fix collective data
+        para = Paragraph(id="p1", text="The data is collected from experiments.", runs=[Run(text="The data is collected from experiments.")], style_name="Normal")
+        engine.process_paragraph(para, dry_run=False)
+        assert para.text == "The data is collected from experiments."
 
     def test_data_was(self, engine):
-        _check(engine, "The data was analysed.", "DATA_PLURAL_PAST")
+        results = _check(engine, "The data was analysed.", "DATA_PLURAL_PAST")
+        data_res = [r for r in results if r.rule_id == "DATA_PLURAL_PAST"][0]
+        assert data_res.severity == "Suggestion"
+        para = Paragraph(id="p2", text="The data was analysed.", runs=[Run(text="The data was analysed.")], style_name="Normal")
+        engine.process_paragraph(para, dry_run=False)
+        assert para.text == "The data was analysed."
+
+    def test_sentence_initial_data_is(self, engine):
+        # Sentence-initial 'Data is' should be flagged as suggestion, auto_fix: false
+        results = _check(engine, "Data is collected from participants.", "DATA_PLURAL")
+        data_res = [r for r in results if r.rule_id == "DATA_PLURAL"][0]
+        assert data_res.severity == "Suggestion"
+        para = Paragraph(id="p_init", text="Data is collected from participants.", runs=[Run(text="Data is collected from participants.")], style_name="Normal")
+        engine.process_paragraph(para, dry_run=False)
+        assert para.text == "Data is collected from participants."
 
     def test_data_are_ok(self, engine):
         results = _check(engine, "The data are collected from experiments.")
@@ -248,10 +344,95 @@ class TestContractionPeriods:
     def test_mr_period(self, engine):
         _check(engine, "Mr. Jones attended.", "CONTRACTION_PERIODS")
 
+    def test_st_and_ltd_mid_sentence(self, engine):
+        r1 = _check(engine, "He visited St. Patrick Cathedral.", "CONTRACTION_PERIODS")
+        assert any(res.corrected.strip() == "St" for res in r1 if res.rule_id == "CONTRACTION_PERIODS")
+        r2 = _check(engine, "Global Corp Ltd. has expanded.", "CONTRACTION_PERIODS")
+        assert any(res.corrected.strip() == "Ltd" for res in r2 if res.rule_id == "CONTRACTION_PERIODS")
+
+    def test_st_and_ltd_sentence_end_preserved(self, engine):
+        # Sentence-ending full stop after St. or Ltd. must be preserved
+        res1 = _check(engine, "Global Corp Ltd. They started in 2020.")
+        assert "CONTRACTION_PERIODS" not in [r.rule_id for r in res1]
+        res2 = _check(engine, "They live on Main St. They moved in 2020.")
+        assert "CONTRACTION_PERIODS" not in [r.rule_id for r in res2]
+
+    def test_ambiguous_st_preserved(self, engine):
+        # Prevent ambiguous St. from being automatically changed when it may mean either Street or Saint
+        res1 = _check(engine, "He lives on High St. Peter works there.")
+        assert "CONTRACTION_PERIODS" not in [r.rule_id for r in res1]
+
+        res2 = _check(engine, "Walk down 5th St. quietly.")
+        assert "CONTRACTION_PERIODS" not in [r.rule_id for r in res2]
+
+        # Live run check: ensure text is unchanged
+        for text in [
+            "He lives on High St. Peter works there.",
+            "Walk down 5th St. quietly.",
+            "Global Corp Ltd. They started in 2020."
+        ]:
+            p = Paragraph(id="p_st", text=text, runs=[Run(text=text)], style_name="Normal")
+            engine.process_paragraph(p, dry_run=False)
+            assert p.text == text
+
     def test_no_period_ok(self, engine):
         results = _check(engine, "Reviewed by Dr Smith.")
         ids = [r.rule_id for r in results]
         assert "CONTRACTION_PERIODS" not in ids
+
+
+class TestPercent001:
+    def test_numeral_with_percent_converted(self, engine):
+        r1 = _check(engine, "Found in over 20 percent of students.", "PERCENT_001")
+        assert any(res.corrected == "%" for res in r1 if res.rule_id == "PERCENT_001")
+        r2 = _check(engine, "Found in 5 per cent of cases.", "PERCENT_001")
+        assert any(res.corrected == "%" for res in r2 if res.rule_id == "PERCENT_001")
+
+    def test_prose_percent_preserved(self, engine):
+        # Standalone prose without numerals must NOT be replaced with '%'
+        res1 = _check(engine, "A large percent of respondents agreed.")
+        assert "PERCENT_001" not in [r.rule_id for r in res1]
+        res2 = _check(engine, "What percent of the budget was used?")
+        assert "PERCENT_001" not in [r.rule_id for r in res2]
+        res3 = _check(engine, "Results are expressed in per cent.")
+        assert "PERCENT_001" not in [r.rule_id for r in res3]
+
+    def test_live_correction_percent(self, engine):
+        para = Paragraph(id="p1", text="Nearly 15 percent of cases were observed.", runs=[Run(text="Nearly 15 percent of cases were observed.")], style_name="Normal")
+        engine.process_paragraph(para, dry_run=False)
+        assert para.text == "Nearly 15% of cases were observed."
+
+
+class TestFigAndTableCitationFormat:
+    def test_sentence_start_capitalized(self, engine):
+        # Sentence start must be capitalized: Figure N, Table N
+        r1 = _check(engine, "Fig. 1 shows the result.", "FIG_CITATION_FORMAT")
+        assert any(res.corrected == "Figure 1" for res in r1 if res.rule_id == "FIG_CITATION_FORMAT")
+        r2 = _check(engine, "Tab. 2 provides the summary.", "TABLE_CITATION_FORMAT")
+        assert any(res.corrected == "Table 2" for res in r2 if res.rule_id == "TABLE_CITATION_FORMAT")
+
+    def test_mid_sentence_lowercase(self, engine):
+        # Mid-sentence callouts must be lowercase: figure N, table N
+        r1 = _check(engine, "As shown in Fig. 1, results are consistent.", "FIG_CITATION_FORMAT")
+        assert any(res.corrected == "figure 1" for res in r1 if res.rule_id == "FIG_CITATION_FORMAT")
+        r2 = _check(engine, "As shown in Figure 1, results are consistent.", "FIG_CITATION_FORMAT")
+        assert any(res.corrected == "figure 1" for res in r2 if res.rule_id == "FIG_CITATION_FORMAT")
+        r3 = _check(engine, "See Tab. 2 for parameters.", "TABLE_CITATION_FORMAT")
+        assert any(res.corrected == "table 2" for res in r3 if res.rule_id == "TABLE_CITATION_FORMAT")
+        r4 = _check(engine, "See Table 2 for parameters.", "TABLE_CITATION_FORMAT")
+        assert any(res.corrected == "table 2" for res in r4 if res.rule_id == "TABLE_CITATION_FORMAT")
+
+    def test_already_correct_ok(self, engine):
+        res1 = _check(engine, "Figure 1 shows the result.")
+        assert "FIG_CITATION_FORMAT" not in [r.rule_id for r in res1]
+        res2 = _check(engine, "As shown in figure 1 and table 2.")
+        assert "FIG_CITATION_FORMAT" not in [r.rule_id for r in res2]
+        assert "TABLE_CITATION_FORMAT" not in [r.rule_id for r in res2]
+
+    def test_live_correction_citations(self, engine):
+        para1 = Paragraph(id="p1", text="Fig. 1 shows the trend. As shown in Figure 1, values rise.", runs=[Run(text="Fig. 1 shows the trend. As shown in Figure 1, values rise.")], style_name="Normal")
+        engine.process_paragraph(para1, dry_run=False)
+        assert para1.text == "Figure 1 shows the trend. As shown in figure 1, values rise."
 
 
 class TestSerialCommaUniSC:
@@ -1286,6 +1467,47 @@ class TestUniSCPhase2SafetyAndQuality:
         assert "UNISC_WEEK_TO_MODULE_SINGULAR" not in ids_time
         assert "UNISC_WEEK_TO_MODULE_PLURAL" not in ids_time
         assert "UNISC_EARLIER_WEEKS_TO_MODULES" not in ids_time
+
+        # 3. Timetable references must NOT be converted to Module N
+        res_tt1 = _check(engine, "You will submit Task 1 in Week 2.")
+        assert "UNISC_WEEK_TO_MODULE_SINGULAR" not in [r.rule_id for r in res_tt1]
+
+        res_tt2 = _check(engine, "Task 2 is due in Week 4.")
+        assert "UNISC_WEEK_TO_MODULE_SINGULAR" not in [r.rule_id for r in res_tt2]
+
+        res_tt3 = _check(engine, "Please attend the Week 2 live session.")
+        assert "UNISC_WEEK_TO_MODULE_SINGULAR" not in [r.rule_id for r in res_tt3]
+
+        res_tt4 = _check(engine, "Complete the quiz by Week 3.")
+        assert "UNISC_WEEK_TO_MODULE_SINGULAR" not in [r.rule_id for r in res_tt4]
+
+        res_tt5 = _check(engine, "Assignment 1 closes Week 3.")
+        assert "UNISC_WEEK_TO_MODULE_SINGULAR" not in [r.rule_id for r in res_tt5]
+
+        res_tt6 = _check(engine, "You should finish Task 1 during Week 2.")
+        assert "UNISC_WEEK_TO_MODULE_SINGULAR" not in [r.rule_id for r in res_tt6]
+
+        # 4. Curriculum headings should be auto-fixed
+        res_hd1 = _check(engine, "Week 1: Introduction to Biology", "UNISC_WEEK_TO_MODULE_SINGULAR")
+        assert any(r.corrected == "Module 1" for r in res_hd1)
+
+        res_hd2 = _check(engine, "Week 2 – Research Methods", "UNISC_WEEK_TO_MODULE_SINGULAR")
+        assert any(r.corrected == "Module 2" for r in res_hd2)
+
+        # 5. Ambiguous running prose should be suggestion-only (not auto-fixed)
+        res_amb = _check(engine, "He discussed Week 3 with the cohort.", "UNISC_WEEK_TO_MODULE_SINGULAR")
+        assert all(r.status != "Auto-fixed" and r.corrected == "" for r in res_amb if r.rule_id == "UNISC_WEEK_TO_MODULE_SINGULAR")
+
+        # Live run check for timetable and ambiguous preservation
+        for tt_text in [
+            "Submit Task 1 in Week 2.",
+            "Assignment 1 closes Week 3.",
+            "You should finish Task 1 during Week 2.",
+            "He discussed Week 3 with the cohort."
+        ]:
+            para_tt = Paragraph(id="p_tt", text=tt_text, runs=[Run(text=tt_text)], style_name="Normal")
+            engine.process_paragraph(para_tt, dry_run=False)
+            assert para_tt.text == tt_text
 
     def test_bullet_list_terminal_period(self):
         from journal_engine.checkers.style_conventions import StyleConventionsChecker
