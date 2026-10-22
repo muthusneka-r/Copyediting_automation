@@ -335,6 +335,15 @@ class TestCompoundAdjectives:
         assert_rule_passes(engine, "Full of life, he ran.", "COMPOUND_ADJ_HYPHEN")
         assert_rule_passes(engine, "Cross the road quickly.", "COMPOUND_ADJ_HYPHEN")
         assert_rule_passes(engine, "Short of time, we hurried.", "COMPOUND_ADJ_HYPHEN")
+        # Real-document false positive regression checks: verbs, modals, and prepositions
+        assert_rule_passes(engine, "short checks help build confidence.", "COMPOUND_ADJ_HYPHEN")
+        assert_rule_passes(engine, "A small budget can make a difference.", "COMPOUND_ADJ_HYPHEN")
+        assert_rule_passes(engine, "The large circle represents total population.", "COMPOUND_ADJ_HYPHEN")
+        assert_rule_passes(engine, "Cultivating compassion from self towards others.", "COMPOUND_ADJ_HYPHEN")
+
+        # Confirm legitimate compound adjectives are still detected
+        _check(engine, "This is a high quality product.", "COMPOUND_ADJ_HYPHEN")
+        _check(engine, "She is a well known author.", "COMPOUND_ADJ_HYPHEN")
 
 
 class TestContractionPeriods:
@@ -712,8 +721,11 @@ class TestVsUsage:
 
 class TestFigureAndTableCallouts:
     def test_capitalized_figure_callout_flagged(self, engine):
-        r = _check(engine, "As illustrated in Figure 2.1, trends are consistent.", "LOWERCASE_FIG_CALLOUT")
-        assert any("figure 2.1" in res.corrected for res in r if res.rule_id == "LOWERCASE_FIG_CALLOUT")
+        r = _check(engine, "As illustrated in Figure 2.1, trends are consistent.", "FIG_CITATION_FORMAT")
+        assert any(res.corrected == "figure 2.1" for res in r if res.rule_id == "FIG_CITATION_FORMAT")
+        # Ensure redundant LOWERCASE_FIG_CALLOUT is eliminated and no duplicate finding exists
+        fig_findings = [res for res in r if res.rule_id in ("FIG_CITATION_FORMAT", "LOWERCASE_FIG_CALLOUT")]
+        assert len(fig_findings) == 1
 
     def test_capitalized_table_callout_flagged(self, engine):
         r = _check(engine, "Refer to Table 4 for the summary.", "LOWERCASE_TABLE_CALLOUT")
@@ -722,6 +734,7 @@ class TestFigureAndTableCallouts:
     def test_sentence_initial_figure_not_flagged(self, engine):
         results = _check(engine, "Figure 2.1 illustrates the main findings.")
         ids = [r.rule_id for r in results]
+        assert "FIG_CITATION_FORMAT" not in ids
         assert "LOWERCASE_FIG_CALLOUT" not in ids
 
 
@@ -1665,6 +1678,24 @@ class TestUniSCPhase2SafetyAndQuality:
             assert any(r.rule_id == "UNISC_DIRECTIONAL_REFERENCE" for r in res_body)
         finally:
             engine.config_meta["exempt_storyboard_tables"] = False
+
+
+class TestPointsNotMarks:
+    def test_points_not_marks_verb_ignored(self, engine):
+        """Verb usages like 'Module 6 marks a shift' or 'Week 3 marks the start' must not be flagged."""
+        res1 = _check(engine, "Module 6 marks a deliberate shift in the course.")
+        assert "POINTS_NOT_MARKS" not in [r.rule_id for r in res1]
+
+        res2 = _check(engine, "Week 3 marks the beginning of the assignment.")
+        assert "POINTS_NOT_MARKS" not in [r.rule_id for r in res2]
+
+    def test_points_not_marks_assessment_score(self, engine):
+        """Legitimate assessment/task brief marks must be flagged (UniSC §1)."""
+        r1 = _check(engine, "This task is worth 10 marks.", "POINTS_NOT_MARKS")
+        assert any(res.original == "10 marks" for res in r1 if res.rule_id == "POINTS_NOT_MARKS")
+
+        r2 = _check(engine, "The final quiz is worth 25 marks.", "POINTS_NOT_MARKS")
+        assert any(res.original == "25 marks" for res in r2 if res.rule_id == "POINTS_NOT_MARKS")
 
 
 

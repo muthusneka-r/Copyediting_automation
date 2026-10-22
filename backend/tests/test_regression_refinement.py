@@ -191,3 +191,49 @@ class TestRegressionRefinement(unittest.TestCase):
         self.assertEqual(si_profile.get("language_variant"), "en-GB")
         engine_si = LanguageEngine("en-GB", config_dir, profile=si_profile)
         self.assertEqual(engine_si.target_language, "en-gb")
+
+    def test_serial_comma_refinement(self):
+        """
+        Verify SERIAL_COMMA eliminates false positives for geographical entities,
+        author-initial citations, in-text quotations, block quotes, and references,
+        while strictly preserving legitimate three-item list findings.
+        """
+        config_path = os.path.join(os.path.dirname(__file__), "..", "configs", "sage_india.json")
+        engine = RuleEngine(config_path)
+
+        def check(text, style_name="Normal", is_ref=False):
+            para = Paragraph(id="p0", text=text, runs=[Run(text=text)], style_name=style_name, is_reference=is_ref)
+            results = engine.process_paragraph(para, para_index=0, dry_run=True)
+            return [r for r in results if r.rule_id == "SERIAL_COMMA"]
+
+        # 1. Geographical false positives: Jammu and Kashmir
+        res_srinagar = check("The conference was held in Srinagar, Jammu and Kashmir.")
+        self.assertEqual(len(res_srinagar), 0, "Srinagar, Jammu and Kashmir must not be flagged")
+
+        res_jammu = check("Fieldwork took place in Jammu, Jammu and Kashmir.")
+        self.assertEqual(len(res_jammu), 0, "Jammu, Jammu and Kashmir must not be flagged")
+
+        # 2. Author citations with single-letter initials
+        res_author = check("According to Hanisch, S and Eirdosch, the results differ.")
+        self.assertEqual(len(res_author), 0, "Hanisch, S and Eirdosch must not be flagged")
+
+        # 3. Direct in-text quotation protection
+        res_quote = check('As noted in the text, "apples, oranges and bananas were tested".')
+        self.assertEqual(len(res_quote), 0, "Quoted serial lists must not be altered")
+
+        # 4. Block quotation paragraph protection
+        res_bq = check("apples, oranges and bananas were tested in this laboratory.", style_name="Block Quote")
+        self.assertEqual(len(res_bq), 0, "Block quote paragraphs must not flag serial comma")
+
+        # 5. Reference paragraph protection
+        res_ref = check("Hanisch, S., Smith, J. and Eirdosch, A. (2020). Ecological study.", style_name="Reference", is_ref=True)
+        self.assertEqual(len(res_ref), 0, "Reference entries must not flag serial comma")
+
+        # 6. Legitimate positive: three-item series in running prose
+        res_tp1 = check("We studied physics, chemistry and biology.")
+        self.assertEqual(len(res_tp1), 1, "Legitimate serial list must be flagged")
+        self.assertEqual(res_tp1[0].original, "physics, chemistry and biology")
+
+        res_tp2 = check("The diet included apples, oranges and bananas.")
+        self.assertEqual(len(res_tp2), 1, "Legitimate serial list must be flagged")
+        self.assertEqual(res_tp2[0].original, "apples, oranges and bananas")

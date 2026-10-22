@@ -113,6 +113,14 @@ def _get_protected_spans(para: Paragraph) -> List[Tuple[int, int]]:
     return spans
 
 
+def _is_inside_quotes(text: str, start: int, end: int) -> bool:
+    """Return True if span [start, end] is enclosed within quotation marks in text."""
+    for qm in re.finditer(r'[\u201c"][^\u201d"]*[\u201d"]', text):
+        if qm.start() <= start and end <= qm.end():
+            return True
+    return False
+
+
 def _match_in_protected(match: re.Match, spans: List[Tuple[int, int]]) -> bool:
     """Return True if the regex match falls entirely inside a protected span."""
     return any(ps <= match.start() and match.end() <= pe for ps, pe in spans)
@@ -190,6 +198,7 @@ class RuleEngine:
             self.custom_handlers["UNISC_WEEK_TO_MODULE_SINGULAR"] = self._handle_unisc_week_to_module
             self.custom_handlers["CONTRACTION_PERIODS"] = self._handle_unisc_contraction_periods
             self.custom_handlers["DECIMAL_LEADING_ZERO"] = self._handle_unisc_decimal_leading_zero
+            self.custom_handlers["POINTS_NOT_MARKS"] = self._handle_unisc_points_not_marks
 
     def _load_rules(self, path: str) -> List[RuleConfig]:
         try:
@@ -247,6 +256,9 @@ class RuleEngine:
 
         results = []
         for m in matches:
+            if rule.rule_id in ("SERIAL_COMMA", "SERIAL_COMMA_UNISC") and _is_inside_quotes(text, m.start(), m.end()):
+                continue
+
             corrected_text = ""
             if rule.auto_fix:
                 try:
@@ -557,6 +569,39 @@ class RuleEngine:
                 ))
         return results
 
+    def _handle_unisc_points_not_marks(
+        self, text: str, rule: RuleConfig,
+        protected_spans: Optional[List[Tuple[int, int]]] = None
+    ) -> List[RuleResult]:
+        protected_spans = protected_spans or []
+        if not rule.pattern:
+            return []
+        compiled = re.compile(rule.pattern)
+        matches = [m for m in compiled.finditer(text) if not _match_in_protected(m, protected_spans)]
+        results = []
+        for m in matches:
+            start, end = m.start(), m.end()
+            prefix = text[max(0, start - 30):start]
+            suffix = text[end:min(len(text), end + 30)]
+            # If preceded by module/week/unit/chapter/section/part/item/step/stage/phase:
+            if re.search(r'\b(?:module|week|unit|chapter|section|part|item|step|stage|phase)\s+$', prefix, re.IGNORECASE):
+                continue
+            # If followed by verb complements:
+            if re.search(r'^\s+(?:a|an|the|this|that|their|its|our|his|her|another|new|significant|major|important|turning|clear|deliberate|milestone|shift|beginning|start|transition|departure|such)\b', suffix, re.IGNORECASE):
+                continue
+            results.append(RuleResult(
+                rule_id=rule.rule_id,
+                status="Auto-fixed" if rule.auto_fix else "Fail",
+                message=rule.description or f"Applied check for {rule.rule_id}",
+                original=m.group(0),
+                corrected=rule.replacement if rule.auto_fix else "",
+                category=rule.category,
+                severity=rule.severity,
+                char_start=start,
+                char_end=end
+            ))
+        return results
+
     def process_paragraph(
         self, para: Paragraph, para_index: int = -1, dry_run: bool = False,
         skip_rules: Optional[Set[str]] = None
@@ -565,7 +610,23 @@ class RuleEngine:
         if not para.text.strip():
             return []
 
-        skip_rules = skip_rules or set()
+        skip_rules = set(skip_rules or set())
+        is_quote_para = (
+            getattr(para, "is_quote", False) or
+            getattr(para, "style_name", "").lower() in ["quote", "block quote", "blockquote", "extract", "quotation", "quotations"] or
+            para.text.strip().startswith("<BQ>") or
+            para.text.strip().startswith("<Extract>")
+        )
+        if is_quote_para:
+            skip_rules.update(["SERIAL_COMMA", "SERIAL_COMMA_UNISC"])
+
+        is_ref_para = (
+            getattr(para, "is_reference", False) or
+            getattr(para, "style_name", "").lower() in ["reference", "bibliography"]
+        )
+        if is_ref_para:
+            skip_rules.update(["SERIAL_COMMA", "SERIAL_COMMA_UNISC", "JSD_NUMBER_SPELLING_1_9", "NUMBER_SPELLING_1_9"])
+
         results = []
         original_para_text = para.text
         current_para_text = para.text
@@ -773,14 +834,14 @@ class RuleEngine:
             para_skips = set(active_skip_rules)
             if target_language == "us":
                 para_skips.add("SPELLING_UK")
-            # Suppress number spelling rules within reference entries
+            # Suppress number spelling and serial comma rules within reference entries
             is_ref_para = (
                 getattr(para, "is_reference", False) or
                 (ref_heading_idx != -1 and idx > ref_heading_idx) or
                 getattr(para, "style_name", "").lower() in ["reference", "bibliography"]
             )
             if is_ref_para:
-                para_skips.update(["JSD_NUMBER_SPELLING_1_9", "NUMBER_SPELLING_1_9"])
+                para_skips.update(["JSD_NUMBER_SPELLING_1_9", "NUMBER_SPELLING_1_9", "SERIAL_COMMA", "SERIAL_COMMA_UNISC"])
             results = self.process_paragraph(
                 para, para_index=idx, dry_run=dry_run,
                 skip_rules=para_skips

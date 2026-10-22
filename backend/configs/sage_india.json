@@ -269,7 +269,7 @@
             "severity": "Warning",
             "auto_fix": false,
             "description": "Sage India uses the serial (Oxford) comma before 'and'/'or' in a list of three or more items (manual review required).",
-            "pattern": "(\\w+),\\s+(\\w+)\\s+and\\s+(\\w+)",
+            "pattern": "\\b([A-Za-z0-9\\-]{2,}),\\s+(?!(?:Jammu\\s+and\\s+Kashmir|Trinidad\\s+and\\s+Tobago|Bosnia\\s+and\\s+Herzegovina|Antigua\\s+and\\s+Barbuda)\\b)([A-Za-z0-9\\-]{2,})\\s+and\\s+([A-Za-z0-9\\-]+)\\b",
             "replacement": ""
         },
         {
@@ -296,7 +296,7 @@
             "severity": "Warning",
             "auto_fix": false,
             "description": "Compound adjectives before a noun should be hyphenated (e.g., 'well-known', 'high-quality'). Manual review required.",
-            "pattern": "\\b(well|high|low|long|short|large|small|full|cross|self|non|pre|post)\\s+(?!(?:as|and|or|in|on|at|of|to|with|for|by|from|the|a|an|their|his|her|our|my|your|its|this|that|these|those|is|are|was|were|be|been|being|have|has|had)\\b)(\\w+)\\s+(?!(?:as|and|or|in|on|at|of|to|with|for|by|from|the|a|an|their|his|her|our|my|your|its|this|that|these|those|is|are|was|were|be|been|being|have|has|had)\\b)(\\w+)",
+            "pattern": "\\b(well|high|low|long|short|large|small|full|cross|self|non|pre|post)\\s+(?!(?:as|and|or|in|on|at|of|to|with|for|by|from|the|a|an|their|his|her|our|my|your|its|this|that|these|those|is|are|was|were|be|been|being|have|has|had|towards|toward|into|onto|under|over|through|between|among|against|without|within|during|before|after|about|above|below|following|across|around|behind|beyond|since|until|upon|out|up|down|off|per|via)\\b)(\\w+)\\s+(?!(?:as|and|or|in|on|at|of|to|with|for|by|from|the|a|an|their|his|her|our|my|your|its|this|that|these|those|is|are|was|were|be|been|being|have|has|had|towards|toward|into|onto|under|over|through|between|among|against|without|within|during|before|after|about|above|below|following|across|around|behind|beyond|since|until|upon|out|up|down|off|per|via|can|could|may|might|must|will|would|shall|should|do|does|did|help|helps|helped|represent|represents|represented|indicate|indicates|indicated|show|shows|showed|mean|means|meant|provide|provides|provided|include|includes|included|lead|leads|led|require|requires|required|serve|serves|served|allow|allows|allowed|cause|causes|caused|produce|produces|produced|suggest|suggests|suggested|remain|remains|remained|appear|appears|appeared|become|becomes|became|come|comes|came|make|makes|made|take|takes|took|give|gives|gave|find|finds|found|form|forms|formed|act|acts|acted|differ|differs|differed|vary|varies|varied|rely|relies|relied|depend|depends|depended|consist|consists|consisted|exist|exists|existed|others|another|also|only|even|often|always|never|sometimes|usually|then|now|still|already|yet|not|but|because|although|though|while|whereas|if|when|where|how|why|which|who|whom|whose|it|them|us|you|me|him)\\b)(\\w+)",
             "replacement": ""
         }
     ]
