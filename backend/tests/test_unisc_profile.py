@@ -155,6 +155,41 @@ class TestUniSCProfile(unittest.TestCase):
         res5 = [r.rule_id for r in engine.validate_document(dom5, dry_run=True)]
         self.assertTrue(any("TIME_FORMAT" in r for r in res5))
 
+    def test_unisc_api_analysis_does_not_emit_spacing_multiple(self):
+        """
+        Verify that analyze_text API view for UniSC/Risepoint does NOT emit SPACING_MULTIPLE
+        for multiple consecutive spaces between words, under canonical and alias configs.
+        """
+        from rest_framework.test import APIRequestFactory
+        from api_app.views import analyze_text
+
+        factory = APIRequestFactory()
+        text = "This  sentence   has    multiple     spaces      between       words."
+
+        for cfg in ["unisc_risepoint.json", "unisc", "unisc_risepoint"]:
+            req = factory.post("/analyze", {"text": text, "config": cfg, "target_language": "en-AU"}, format="json")
+            resp = analyze_text(req)
+            self.assertEqual(resp.status_code, 200)
+            rule_ids = [item["rule_id"] for item in resp.data]
+            self.assertNotIn("SPACING_MULTIPLE", rule_ids, f"SPACING_MULTIPLE emitted for config {cfg}")
+
+    def test_other_profiles_api_analysis_retains_spacing_multiple(self):
+        """
+        Verify that analyze_text API view retains SPACING_MULTIPLE for Sage India and JSD.
+        """
+        from rest_framework.test import APIRequestFactory
+        from api_app.views import analyze_text
+
+        factory = APIRequestFactory()
+        text = "This  sentence   has    multiple     spaces."
+
+        for cfg, lang in [("sage_india.json", "en-GB"), ("jsd.json", "en-GB-oxford")]:
+            req = factory.post("/analyze", {"text": text, "config": cfg, "target_language": lang}, format="json")
+            resp = analyze_text(req)
+            self.assertEqual(resp.status_code, 200)
+            rule_ids = [item["rule_id"] for item in resp.data]
+            self.assertIn("SPACING_MULTIPLE", rule_ids, f"SPACING_MULTIPLE missing for config {cfg}")
+
 
 if __name__ == '__main__':
     unittest.main()

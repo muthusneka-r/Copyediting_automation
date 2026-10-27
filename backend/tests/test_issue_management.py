@@ -320,6 +320,7 @@ class PythonCanonicalIssueStore:
                 iss["status"] = saved["status"]
                 iss["resolved"] = (saved["status"] == "resolved")
                 iss["dismissed"] = (saved["status"] == "dismissed")
+                iss["resolved_by"] = saved.get("resolved_by")
             else:
                 if iss.get("validation_outcome") == "confirmed_missing" or iss.get("rule_id") == "REF_CITATION_MISSING":
                     iss["status"] = "confirmed_missing"
@@ -333,16 +334,26 @@ class PythonCanonicalIssueStore:
             self.issues[key] = iss
 
         # Existing pending validation citations without matching doc issues become confirmed missing
+        is_unisc = "unisc" in (self.profile or "").lower()
+        keys_to_delete = []
         for key, iss in list(self.issues.items()):
             if key not in doc_keys:
-                if iss.get("status") == "pending_validation" or iss.get("validation_outcome") == "pending_document_validation":
+                if is_unisc and iss.get("rule_id") == "SPACING_MULTIPLE":
+                    keys_to_delete.append(key)
+                elif iss.get("status") == "pending_validation" or iss.get("validation_outcome") == "pending_document_validation":
                     iss["status"] = "confirmed_missing"
                     iss["severity"] = "Error"
                     iss["message"] = f"Citation '{iss.get('original', '')}' is confirmed missing from document references."
-                elif iss.get("status") == "active" and iss.get("global_para_index", -1) in incoming_by_para:
+                elif iss.get("status") == "active" and (iss.get("global_para_index", -1) in incoming_by_para or not incoming_by_para):
                     iss["status"] = "resolved"
                     iss["resolved"] = True
                     iss["resolved_by"] = "full_doc_clean"
+            elif is_unisc and iss.get("rule_id") == "SPACING_MULTIPLE":
+                keys_to_delete.append(key)
+
+        for k in keys_to_delete:
+            self.issues.pop(k, None)
+            self.userStatuses.pop(k, None)
 
     def get_counts(self):
         c = {
@@ -581,3 +592,81 @@ def test_full_document_reconciliation_transitions_unmatched_to_confirmed_missing
     assert counts["grammar"] == 1
     assert counts["references"] == 1
     assert counts["totalActive"] == 2
+
+
+def test_unisc_reanalysis_removes_obsolete_spacing_multiple_without_deleting_unrelated_issues_or_user_decisions():
+    """
+    Verify that when full reanalysis is run for UniSC/Risepoint profile:
+    1. Obsolete SPACING_MULTIPLE findings from stale state/storage are purged completely.
+    2. Unrelated active findings (grammar, spelling, etc.) are preserved.
+    3. User decisions (resolved, dismissed) on unrelated findings remain intact.
+    """
+    store = PythonCanonicalIssueStore(profile="unisc_risepoint.json")
+
+    # Seed store with stale SPACING_MULTIPLE and unrelated active/decided issues
+    stale_spacing = {
+        "global_para_index": 1, "char_start": 10, "rule_id": "SPACING_MULTIPLE",
+        "original": "  ", "category": "Typography", "status": "active"
+    }
+    unrelated_active = {
+        "global_para_index": 2, "char_start": 5, "rule_id": "GRAMMAR_VERB",
+        "original": "was observed", "category": "Grammar", "status": "active"
+    }
+    unrelated_resolved = {
+        "global_para_index": 3, "char_start": 0, "rule_id": "SPELL_001",
+        "original": "recieve", "category": "Spelling", "status": "active"
+    }
+    unrelated_dismissed = {
+        "global_para_index": 4, "char_start": 8, "rule_id": "PUNC_002",
+        "original": "however", "category": "Punctuation", "status": "active"
+    }
+
+    store.add_or_update_selection(
+        [stale_spacing, unrelated_active, unrelated_resolved, unrelated_dismissed],
+        analyzed_indices=[1, 2, 3, 4]
+    )
+
+    k_res = store.get_issue_key(unrelated_resolved)
+    k_dis = store.get_issue_key(unrelated_dismissed)
+    store.set_issue_status(k_res, "resolved", {"resolved_by": "user_manual"})
+    store.set_issue_status(k_dis, "dismissed", {"resolved_by": "user_dismissed"})
+
+    assert any(iss.get("rule_id") == "SPACING_MULTIPLE" for iss in store.issues.values())
+
+    # Full document reanalysis runs for UniSC (emits only legitimate UniSC findings)
+    fresh_doc_issues = [
+        unrelated_active,
+        unrelated_resolved,
+        unrelated_dismissed,
+        {
+            "global_para_index": 5, "char_start": 2, "rule_id": "UNIT_SPACING",
+            "original": "34km", "category": "Typography", "status": "active"
+        }
+    ]
+
+    store.reconcile_full_document(fresh_doc_issues)
+
+    # 1. SPACING_MULTIPLE is completely removed
+    spacing_issues = [iss for iss in store.issues.values() if iss.get("rule_id") == "SPACING_MULTIPLE"]
+    assert len(spacing_issues) == 0, "Obsolete SPACING_MULTIPLE must be purged from UniSC store"
+
+    # 2. Unrelated active issue is preserved
+    active_issues = [iss for iss in store.issues.values() if iss.get("rule_id") == "GRAMMAR_VERB"]
+    assert len(active_issues) == 1
+    assert active_issues[0]["status"] == "active"
+
+    # 3. User decisions are preserved
+    res_issue = store.get_issue(k_res)
+    assert res_issue is not None
+    assert res_issue["status"] == "resolved"
+    assert res_issue["resolved_by"] == "user_manual"
+
+    dis_issue = store.get_issue(k_dis)
+    assert dis_issue is not None
+    assert dis_issue["status"] == "dismissed"
+    assert dis_issue["resolved_by"] == "user_dismissed"
+
+    # 4. Legitimate UniSC typography rule (UNIT_SPACING) is retained
+    unit_issues = [iss for iss in store.issues.values() if iss.get("rule_id") == "UNIT_SPACING"]
+    assert len(unit_issues) == 1
+    assert unit_issues[0]["status"] == "active"

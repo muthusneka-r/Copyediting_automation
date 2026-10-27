@@ -544,7 +544,7 @@ def analyze_text(request):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     data = serializer.validated_data
-    config_name = data["config"]
+    config_name = _resolve_profile_config(data.get("config"))
     config_path = os.path.join(settings.CONFIGS_DIR, config_name)
     lang_config_dir = settings.LANG_CONFIG_DIR
 

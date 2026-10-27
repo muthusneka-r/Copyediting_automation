@@ -237,3 +237,65 @@ class TestRegressionRefinement(unittest.TestCase):
         res_tp2 = check("The diet included apples, oranges and bananas.")
         self.assertEqual(len(res_tp2), 1, "Legitimate serial list must be flagged")
         self.assertEqual(res_tp2[0].original, "apples, oranges and bananas")
+
+        # 7. Introductory prepositional / temporal phrase false positives vs genuine lists
+        res_fp_intro1 = check("Later, by 2010, altruism and mindfulness were added gradually.")
+        self.assertEqual(len(res_fp_intro1), 0, "Later, by 2010, altruism and mindfulness must not be flagged")
+
+        res_fp_intro2 = check("Over these years, mindfulness and quiet ego remained long-lasting topics.")
+        self.assertEqual(len(res_fp_intro2), 0, "Over these years, mindfulness and quiet ego must not be flagged")
+
+        res_fp_intro3 = check("Lastly, for each component, monitoring and evaluation are to be discussed.")
+        self.assertEqual(len(res_fp_intro3), 0, "Lastly, for each component, monitoring and evaluation must not be flagged")
+
+        # Genuine lists inside or following introductory phrases must REMAIN detectable
+        res_tp_intro_list1 = check("By 2010, 2015 and 2020, student enrollment had increased substantially.")
+        self.assertEqual(len(res_tp_intro_list1), 1, "Genuine list inside introductory phrase must be detected")
+        self.assertEqual(res_tp_intro_list1[0].original, "2010, 2015 and 2020")
+
+        res_tp_intro_list2 = check("In London, Paris and Berlin, regional summits were conducted.")
+        self.assertEqual(len(res_tp_intro_list2), 1, "Genuine list inside introductory phrase must be detected")
+        self.assertEqual(res_tp_intro_list2[0].original, "London, Paris and Berlin")
+
+        # Adversarial contrast: genuine verb lists following introductory phrase using enables, supports, allows
+        res_tp_intro_verbs = check("In modern classrooms, technology enables, supports and allows active learning.")
+        self.assertEqual(len(res_tp_intro_verbs), 1, "Genuine verb list following intro phrase must be detected")
+        self.assertEqual(res_tp_intro_verbs[0].original, "enables, supports and allows")
+
+        # Adversarial contrast: genuine adjective lists following introductory phrase using historical, local, cultural
+        res_tp_intro_adjs = check("Across the province, the program incorporates historical, local and cultural knowledge.")
+        self.assertEqual(len(res_tp_intro_adjs), 1, "Genuine adjective list following intro phrase must be detected")
+        self.assertEqual(res_tp_intro_adjs[0].original, "historical, local and cultural")
+
+        # 8. Clause boundary before compound predicate verbs: [Clause ending with Noun], [Verb] and [Verb]
+        res_fp_pred = check("Overt actions at the organisational level to align the institution with sustainability, encourages and allows learners to develop.")
+        self.assertEqual(len(res_fp_pred), 0, "sustainability, encourages and allows must not be flagged")
+
+        # Positive tests verifying genuine lists with 'allows' and 'supports' REMAIN detectable
+        res_tp_allows1 = check("The policy enables, supports and allows innovation across the sector.")
+        self.assertEqual(len(res_tp_allows1), 1, "Genuine list containing 'supports' and 'allows' must be detected")
+        self.assertEqual(res_tp_allows1[0].original, "enables, supports and allows")
+
+        res_tp_allows2 = check("The platform assists, allows and supports educators in curriculum design.")
+        self.assertEqual(len(res_tp_allows2), 1, "Genuine list containing 'allows' and 'supports' must be detected")
+        self.assertEqual(res_tp_allows2[0].original, "assists, allows and supports")
+
+        # 9. Noun phrase followed by coordinate adjective pair: [Adj] [Noun1], [Adj] and [Adj] [Noun2]
+        res_fp_adj = check("The revised guidance tools incorporated the practical feedback, local and cultural expertise from education officers.")
+        self.assertEqual(len(res_fp_adj), 0, "feedback, local and cultural expertise must not be flagged")
+
+        # Positive tests verifying genuine lists with 'local' and 'cultural' REMAIN detectable
+        res_tp_adj1 = check("We evaluated national, local and cultural initiatives across the region.")
+        self.assertEqual(len(res_tp_adj1), 1, "Genuine list containing 'local' and 'cultural' must be detected")
+        self.assertEqual(res_tp_adj1[0].original, "national, local and cultural")
+
+        res_tp_adj2 = check("The curriculum integrates historical, local and cultural perspectives.")
+        self.assertEqual(len(res_tp_adj2), 1, "Genuine list containing 'local' and 'cultural' must be detected")
+        self.assertEqual(res_tp_adj2[0].original, "historical, local and cultural")
+
+        # 10. Genuine lists across JSD / Sage India manuscripts
+        res_tp_jsd = check("They included Brazil, Costa Rica, Cuba, Germany, Japan, Kenya, Malaysia, Romania and Slovenia.")
+        self.assertEqual(len(res_tp_jsd), 1, "Malaysia, Romania and Slovenia must be flagged as legitimate list")
+
+        res_tp_si = check("A tool for systematically identifying, organizing and visualizing the literature.")
+        self.assertEqual(len(res_tp_si), 1, "identifying, organizing and visualizing must be flagged as legitimate list")

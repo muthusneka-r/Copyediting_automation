@@ -356,15 +356,26 @@ CanonicalIssueStore.prototype.addOrUpdateSelection = function(newIssues, analyze
 
     // 3. In analyzed paragraphs:
     // Any existing active/pending issue that is no longer returned was fixed by user edits.
+    var selProfileKey = (window.currentProfile || (typeof currentProfile !== 'undefined' ? currentProfile : '')).toLowerCase();
+    var isSelUniSC = selProfileKey.indexOf('unisc') !== -1;
+    var selKeysToDelete = [];
+
     self.issues.forEach(function(existingIssue, key) {
         var gIdx = existingIssue.global_para_index !== undefined ? existingIssue.global_para_index : existingIssue.para_index;
-        if (analyzedSet.has(gIdx) && !incomingKeys.has(key)) {
+        if (isSelUniSC && existingIssue.rule_id === 'SPACING_MULTIPLE') {
+            selKeysToDelete.push(key);
+        } else if (analyzedSet.has(gIdx) && !incomingKeys.has(key)) {
             if (existingIssue.status === 'active' || existingIssue.status === 'pending_validation') {
                 existingIssue.status = 'resolved';
                 existingIssue.resolved = true;
                 existingIssue.resolved_by = 'text_edited';
             }
         }
+    });
+
+    selKeysToDelete.forEach(function(k) {
+        self.issues.delete(k);
+        self.persistedDecisions.delete(k);
     });
 
     // 4. Merge incoming issues into store, preserving user decisions
@@ -456,9 +467,17 @@ CanonicalIssueStore.prototype.reconcileFullDocument = function(docIssues) {
     });
 
     // Reconcile previous selection findings:
+    var fullProfileKey = (window.currentProfile || (typeof currentProfile !== 'undefined' ? currentProfile : '')).toLowerCase();
+    var isFullUniSC = fullProfileKey.indexOf('unisc') !== -1;
+    var keysToDelete = [];
+
     self.issues.forEach(function(existingIssue, key) {
         if (!incomingKeys.has(key)) {
-            if (existingIssue.status === 'pending_validation') {
+            // If the rule is disabled/obsolete for this profile (e.g. SPACING_MULTIPLE for UniSC),
+            // remove it completely from the store instead of retaining as resolved/stale.
+            if (isFullUniSC && existingIssue.rule_id === 'SPACING_MULTIPLE') {
+                keysToDelete.push(key);
+            } else if (existingIssue.status === 'pending_validation') {
                 existingIssue.status = 'confirmed_missing';
                 existingIssue.severity = 'Error';
                 existingIssue.rule_id = 'REF_CITATION_MISSING';
@@ -468,7 +487,14 @@ CanonicalIssueStore.prototype.reconcileFullDocument = function(docIssues) {
                 existingIssue.resolved = true;
                 existingIssue.resolved_by = 'document_clean';
             }
+        } else if (isFullUniSC && existingIssue.rule_id === 'SPACING_MULTIPLE') {
+            keysToDelete.push(key);
         }
+    });
+
+    keysToDelete.forEach(function(k) {
+        self.issues.delete(k);
+        self.persistedDecisions.delete(k);
     });
 
     self.saveToStorage();
@@ -622,10 +648,32 @@ CanonicalIssueStore.prototype.loadFromStorage = function() {
             var data = JSON.parse(raw);
             if (data.persistedDecisions) {
                 this.persistedDecisions = new Map(data.persistedDecisions);
+            } else {
+                this.persistedDecisions = new Map();
             }
             if (data.issues) {
                 this.issues = new Map(data.issues);
+            } else {
+                this.issues = new Map();
             }
+            // Purge obsolete rules for the current profile from loaded storage
+            if (profileKey.toLowerCase().indexOf('unisc') !== -1) {
+                var self = this;
+                var toDelete = [];
+                this.issues.forEach(function(iss, k) {
+                    if (iss.rule_id === 'SPACING_MULTIPLE') {
+                        toDelete.push(k);
+                    }
+                });
+                toDelete.forEach(function(k) {
+                    self.issues.delete(k);
+                    self.persistedDecisions.delete(k);
+                });
+            }
+        } else {
+            // Profile has no saved findings; clear in-memory maps to prevent cross-profile bleed
+            this.issues = new Map();
+            this.persistedDecisions = new Map();
         }
     } catch(e) {}
 };

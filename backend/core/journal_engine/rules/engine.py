@@ -121,6 +121,99 @@ def _is_inside_quotes(text: str, start: int, end: int) -> bool:
     return False
 
 
+_INTRO_PREP_PATTERN = re.compile(
+    r'^(?:(?:Later|Lastly|Finally|First|Second|Third|Meanwhile|Furthermore|'
+    r'Moreover|However|Consequently|Additionally|In\s+addition|As\s+a\s+result|Similarly),\s+)?'
+    r'(?:by|in|at|on|for|over|during|throughout|under|within|from|since|until|after|before)'
+    r'(?:\s+(?:each|every|all|these|those|this|that|the|recent|past))?\s*$',
+    re.IGNORECASE
+)
+
+_AUX_OR_MAIN_VERB_PATTERN = re.compile(
+    r'^\s*(?:were|was|are|is|remained|remain|became|become|have|has|had|will|would|can|could|should|may|might|must|'
+    r'expanded|expand|increased|increase|decreased|decrease|continued|continue|shifted|shift|emerged|emerge|grew|grow|to\s+be)\b',
+    re.IGNORECASE
+)
+
+_NOUN_SUFFIX_PATTERN = re.compile(
+    r'(?:tion|sion|ment|ness|ity|ance|ence|ism|back|ship|ure|logy|hood|dom)$',
+    re.IGNORECASE
+)
+
+_ADJ_SUFFIX_PATTERN = re.compile(
+    r'(?:al|ic|ical|ive|ous|able|ible|ary|lar|ian|ful|less|ish)$',
+    re.IGNORECASE
+)
+
+_FINITE_VERB_S_PATTERN = re.compile(
+    r'^[a-z]{3,}(?:s|es|ies)$',
+    re.IGNORECASE
+)
+
+
+def _is_serial_comma_false_positive(text: str, m_start: int, m_end: int, orig: str) -> bool:
+    """
+    Identifies false positives for SERIAL_COMMA rules where introductory phrases,
+    clause boundaries before compound predicates, or coordinate adjective pairs
+    are misidentified as lists.
+    """
+    parts = re.split(r',\s+|\s+and\s+', orig)
+    if len(parts) < 3:
+        return False
+    w1, w2, w3 = parts[0], parts[1], parts[2]
+
+    # Preceding text in sentence
+    prefix = text[:m_start]
+    sent_boundary = max(
+        prefix.rfind('. '), prefix.rfind('? '), prefix.rfind('! '),
+        prefix.rfind('; '), prefix.rfind('\n')
+    )
+    sent_start = 0 if sent_boundary == -1 else sent_boundary + 1
+    lead = text[sent_start:m_start].strip()
+    suffix = text[m_end:]
+
+    # 1. Introductory prepositional phrase ending with a comma before a compound subject
+    # e.g., 'Later, by 2010, altruism and mindfulness were added...'
+    # e.g., 'Over these years, mindfulness and quiet ego remained...'
+    # e.g., 'Lastly, for each component, monitoring and evaluation are to be...'
+    if _INTRO_PREP_PATTERN.search(lead):
+        # If suffix starts with a clause-boundary comma, the list is internal to the
+        # introductory phrase (e.g. 'By 2010, 2015 and 2020, student enrollment grew.')
+        # and must be preserved as a genuine list.
+        if suffix.lstrip().startswith(','):
+            return False
+        if _AUX_OR_MAIN_VERB_PATTERN.search(suffix) or re.search(
+            r'^\s+[a-z\-]+\s+(?:were|was|are|is|remained|remain|became|become)\b', suffix, re.IGNORECASE
+        ):
+            return True
+
+    # 2. Clause boundary before compound predicate verbs: [Clause ending with Noun], [Verb] and [Verb]
+    # e.g., '...align the institution with sustainability, encourages and allows learners...'
+    # Genuine lists like 'enables, supports and allows' have parallel finite verbs
+    if _FINITE_VERB_S_PATTERN.match(w2) and _FINITE_VERB_S_PATTERN.match(w3):
+        w1_is_s_verb = bool(_FINITE_VERB_S_PATTERN.match(w1)) and not _NOUN_SUFFIX_PATTERN.search(w1)
+        prep_governed = bool(re.search(
+            r'\b(?:with|in|of|for|to|from|by|about|on|at|into|through|towards|toward)\s+$', lead, re.IGNORECASE
+        ))
+        if not (w1_is_s_verb and not prep_governed):
+            return True
+
+    # 3. Noun phrase followed by coordinate adjectives modifying subsequent noun: [Adj] [Noun1], [Adj] and [Adj] [Noun2]
+    # e.g., '...the practical feedback, local and cultural expertise...'
+    # Genuine lists like 'national, local and cultural expertise' have all parallel adjectives modifying the noun
+    if re.match(r'^\s+[a-z]{3,}\b', suffix, re.IGNORECASE):
+        w2_adj = bool(_ADJ_SUFFIX_PATTERN.search(w2) or w2.lower() in ('local', 'cultural', 'social', 'national', 'global'))
+        w3_adj = bool(_ADJ_SUFFIX_PATTERN.search(w3) or w3.lower() in ('local', 'cultural', 'social', 'national', 'global'))
+        if w2_adj and w3_adj:
+            w1_is_adj = bool(_ADJ_SUFFIX_PATTERN.search(w1) and not _NOUN_SUFFIX_PATTERN.search(w1))
+            lead_has_adj_modifier = bool(re.search(r'\b[a-z]+(?:al|ic|ive|ous|able|ful|ed|ing)\s+$', lead, re.IGNORECASE))
+            if not w1_is_adj or lead_has_adj_modifier or _NOUN_SUFFIX_PATTERN.search(w1):
+                return True
+
+    return False
+
+
+
 def _match_in_protected(match: re.Match, spans: List[Tuple[int, int]]) -> bool:
     """Return True if the regex match falls entirely inside a protected span."""
     return any(ps <= match.start() and match.end() <= pe for ps, pe in spans)
@@ -256,8 +349,11 @@ class RuleEngine:
 
         results = []
         for m in matches:
-            if rule.rule_id in ("SERIAL_COMMA", "SERIAL_COMMA_UNISC") and _is_inside_quotes(text, m.start(), m.end()):
-                continue
+            if rule.rule_id in ("SERIAL_COMMA", "SERIAL_COMMA_UNISC"):
+                if _is_inside_quotes(text, m.start(), m.end()):
+                    continue
+                if _is_serial_comma_false_positive(text, m.start(), m.end(), m.group(0)):
+                    continue
 
             corrected_text = ""
             if rule.auto_fix:
@@ -442,13 +538,21 @@ class RuleEngine:
             lower_prefix = prefix.lower()
             lower_suffix = suffix.lower()
 
-            # 1. Firearm calibre exceptions (UniSC §4.7: firearm calibres: .303 rifle)
+            # 1. Structural alphanumeric identifiers: Section E.3, Appendix A.1, Table B.2, Figure C.4, Module 3.1
+            if re.search(
+                r'\b(?:section|appendix|table|figure|fig|chapter|part|step|box|scheme|item|plate|attachment|annex|module|unit)\s+(?:[A-Za-z0-9]+\s*)?$',
+                prefix,
+                re.IGNORECASE
+            ):
+                continue
+
+            # 2. Firearm calibre exceptions (UniSC §4.7: firearm calibres: .303 rifle)
             if re.search(r'^\s*(?:calibre|caliber|rifle|revolver|pistol|cartridge|round|bullet|gun|special|magnum|ammo|ammunition)\b', lower_suffix):
                 continue
             if re.search(r'\b(?:calibre|caliber|rifle|revolver|pistol|cartridge|round|bullet|gun|special)\b', lower_prefix):
                 continue
 
-            # 2. Statistical notation exceptions (UniSC §4.7: values that cannot exceed 1, p values, correlation coefficients r, alpha, beta)
+            # 3. Statistical notation exceptions (UniSC §4.7: values that cannot exceed 1, p values, correlation coefficients r, alpha, beta)
             is_statistical = False
             if re.search(r'[=<>~±≤≥]\s*[-–—−]?\s*$', prefix) or re.search(r'[-–—−]\s*$', prefix):
                 is_statistical = True
@@ -460,11 +564,11 @@ class RuleEngine:
             if is_statistical:
                 continue
 
-            # 3. Ordinary decimal vs ambiguous
+            # 4. Ordinary decimal vs ambiguous
             is_ordinary = False
-            if re.search(r'^\s*(?:%|percent|per\s+cent|metres?|meters?|m\b|cm\b|mm\b|km\b|grams?|g\b|kg\b|mg\b|litres?|liters?|l\b|ml\b|seconds?|sec\b|s\b|minutes?|min\b|hours?|hr\b|h\b|days?|weeks?|months?|years?|dollars?|\$|cents?|degrees?|°|volts?|v\b|watts?|w\b|hz\b|ohms?|points?|pts?|items?|units?|participants?|respondents?|cases?|fold|times)\b', lower_suffix):
+            if re.search(r'^\s*(?:%|percent|per\s+cent|metres?|meters?|m\b|cm\b|mm\b|km\b|grams?|g\b|kg\b|mg\b|litres?|liters?|l\b|ml\b|seconds?|sec\b|s\b|minutes?|min\b|hours?|hr\b|h\b|days?|weeks?|months?|years?|dollars?|\$|cents?|degrees?|°|volts?|v\b|watts?|w\b|hz\b|ohms?|points?|pts?|items?|units?|participants?|respondents?|cases?|fold|times|marks?|index)\b', lower_suffix):
                 is_ordinary = True
-            elif re.search(r'\b(?:length|distance|height|width|weight|mass|volume|speed|duration|dose|dosage|amount|quantity|size|scale|rate|value|number|reading|factor|total|measured|increased|decreased|exceeded|fell|rose|dropped|averaged|weighed|lasted|is|was|were|are|be|of|to|by|at|between|around|about|approximately)\b', lower_prefix):
+            elif re.search(r'\b(?:length|distance|height|width|weight|mass|volume|speed|duration|dose|dosage|amount|quantity|size|scale|rate|value|number|reading|factor|total|measured|increased|decreased|exceeded|fell|rose|dropped|averaged|weighed|lasted|score|scores?|scored|showed|reached|achieved|recorded|had|yielded|is|was|were|are|be|of|to|by|at|between|around|about|approximately)\b', lower_prefix):
                 is_ordinary = True
 
             original = m.group(0)
@@ -657,6 +761,18 @@ class RuleEngine:
 
             for res in res_list:
                 if res.status != "Pass":
+                    # Table header exception for VS_RUNNING_TEXT: conserve space in compact headings
+                    if res.rule_id == "VS_RUNNING_TEXT" and getattr(para, "source", "").startswith("table:"):
+                        is_table_heading = (
+                            getattr(para, "is_heading", False) or
+                            any(k in getattr(para, "style_name", "").lower() for k in ("table header", "table head", "header"))
+                        )
+                        if is_table_heading and res.status == "Auto-fixed":
+                            res.status = "Fail"
+                            res.severity = "Suggestion"
+                            res.corrected = ""
+                            res.message = "In table headings, 'vs' is acceptable for conciseness; consider 'versus' only if space permits (UniSC §4.3)."
+
                     # Validate against actual source to prevent structural boundary crossing
                     if res.char_start >= 0 and res.char_end > res.char_start:
                         is_valid, reason = para.validate_issue_against_source(

@@ -1,4 +1,5 @@
 import math
+import re
 from typing import List, Dict, Any, Tuple
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from journal_engine.dom import DocumentDOM
@@ -140,7 +141,6 @@ class EditorialOrchestrator:
 
             if is_aq:
                 # Format standard SAGE phrasing for specific structural rules
-                import re
                 if issue.rule_id in ("FIGURE_UNCITED", "TABLE_UNCITED"):
                     elem_type = "Figures" if "FIGURE" in issue.rule_id else "Tables"
                     m_num = re.search(r'\b\d+\b', issue.message)

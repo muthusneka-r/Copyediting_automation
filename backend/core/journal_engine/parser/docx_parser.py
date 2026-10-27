@@ -173,6 +173,11 @@ class DocxParser:
         # ── 2. Table cell paragraphs ─────────────────────────────────────────
         for tbl_idx, table in enumerate(self.doc.tables):
             for row_idx, row in enumerate(table.rows):
+                trPr = row._tr.find('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}trPr')
+                is_row_header = False
+                if trPr is not None:
+                    is_row_header = any(child.tag.endswith('tblHeader') for child in trPr)
+
                 for col_idx, cell in enumerate(row.cells):
                     for cp_idx, cp in enumerate(cell.paragraphs):
                         text, runs, source_map = _parse_paragraph_revisions(cp)
@@ -181,12 +186,16 @@ class DocxParser:
 
                         pid = f"p_{uid}"
                         source_tag = f"table:{tbl_idx}:r{row_idx}c{col_idx}"
+                        style_name = cp.style.name if cp.style and cp.style.name else ""
+                        is_head_style = any(k in style_name.lower() for k in ("table header", "table head", "header"))
+                        is_cell_heading = is_row_header or is_head_style
 
                         para = Paragraph(
                             id=pid,
-                            style_name=cp.style.name if cp.style and cp.style.name else "",
+                            style_name=style_name,
                             text=text,
                             runs=runs,
+                            is_heading=is_cell_heading,
                             source=source_tag,
                             docx_para_index=cp_idx,
                             source_map=source_map

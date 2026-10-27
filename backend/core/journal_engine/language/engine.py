@@ -53,6 +53,22 @@ class LanguageEngine:
         else:
             print("[LanguageEngine] Gemini API state: NOT CONFIGURED (no key provided)")
 
+        # Initialize LanguageTool once at the LanguageEngine level and share with handlers
+        self.language_tool = None
+        try:
+            import language_tool_python
+            tl = self.target_language.lower()
+            if "uk" in tl or "gb" in tl or "oxford" in tl:
+                lang_code = "en-GB"
+            elif "au" in tl or "macquarie" in tl:
+                lang_code = "en-AU"
+            else:
+                lang_code = "en-US"
+            self.language_tool = language_tool_python.LanguageTool(lang_code)
+        except Exception as e:
+            logger.debug("Failed to initialize LanguageTool in LanguageEngine: %s", e)
+            self.language_tool = None
+
         # Initialize handlers — order matters:
         # 1. SpellingHandler  : UK/US variant corrections + suffix rules + vocabulary
         # 2. GeneralSpellChecker : genuine typos (recieve, accomodate, etc.)
@@ -70,13 +86,17 @@ class LanguageEngine:
                 self.target_language,
                 self.protected_words,
                 spelling_config=self.spelling_config,
-                llm_handler=self.llm_handler
+                llm_handler=self.llm_handler,
+                profile=self.profile,
+                language_tool=self.language_tool
             ),
             GrammarHandler(
                 self.target_language,
                 self._load_json("grammar_rules.json"),
                 protected_words=self.protected_words,
                 llm_handler=self.llm_handler,
+                language_tool=self.language_tool,
+                profile=self.profile
             ),
         ]
 
@@ -210,7 +230,6 @@ class LanguageEngine:
             # Mask out {rpmetadata-Start}, LaTeX like S\phi, d\Omega etc.
             # We replace them with spaces of the same length so character offsets
             # remain perfectly aligned for any genuine issues found elsewhere in the paragraph.
-            import re
             mask_patterns = [
                 r'\{rpmetadata-[^}]*\}',    # Custom metadata tags
                 r'[a-zA-Z]*\\[a-zA-Z]+',    # LaTeX-style math commands (e.g. \phi, S\phi)

@@ -611,6 +611,116 @@ def _is_author_typo(word: str, author_names: Set[str], word_frequency: Optional[
     return None
 
 
+def is_regional_variant_pair(w1: str, w2: str, spelling_config: Optional[Dict[str, Any]] = None) -> bool:
+    """
+    Returns True if w1 and w2 are regional spelling variants of each other
+    (e.g. UK/AU vs US English: discretisation/discretization, memorise/memorize,
+    neighbouring/neighboring, colour/color, centre/center, travelled/traveled).
+    """
+    w1_low = w1.strip().lower()
+    w2_low = w2.strip().lower()
+    if not w1_low or not w2_low or w1_low == w2_low:
+        return False
+
+    # 1. Check explicit spelling config
+    if spelling_config:
+        uk_to_us = spelling_config.get("uk_to_us", {})
+        if uk_to_us.get(w1_low) == w2_low or uk_to_us.get(w2_low) == w1_low:
+            return True
+        us_to_uk = spelling_config.get("us_to_uk", {})
+        if us_to_uk.get(w1_low) == w2_low or us_to_uk.get(w2_low) == w1_low:
+            return True
+
+    # 2. Systematic suffix / infix alternations:
+    pairs = [
+        # -ise / -ize forms
+        ("isations", "izations"),
+        ("isation", "ization"),
+        ("ational", "ational"),
+        ("ised", "ized"),
+        ("ising", "izing"),
+        ("ises", "izes"),
+        ("iser", "izer"),
+        ("isers", "izers"),
+        ("ise", "ize"),
+        ("yse", "yze"),
+        ("ysed", "yzed"),
+        ("ysing", "yzing"),
+        ("yses", "yzes"),
+        # -our / -or forms
+        ("ourings", "orings"),
+        ("ouring", "oring"),
+        ("oured", "ored"),
+        ("ours", "ors"),
+        ("ourful", "orful"),
+        ("ourable", "orable"),
+        ("ourhoods", "orhoods"),
+        ("ourhood", "orhood"),
+        ("our", "or"),
+        # -re / -er forms
+        ("centres", "centers"),
+        ("centre", "center"),
+        ("centred", "centered"),
+        ("centring", "centering"),
+        ("metres", "meters"),
+        ("metre", "meter"),
+        ("litres", "liters"),
+        ("litre", "liter"),
+        ("theatres", "theaters"),
+        ("theatre", "theater"),
+        ("fibres", "fibers"),
+        ("fibre", "fiber"),
+        ("calibres", "calibers"),
+        ("calibre", "caliber"),
+        ("lustres", "lusters"),
+        ("lustre", "luster"),
+        ("spectres", "specters"),
+        ("spectre", "specter"),
+        # -ence / -ense forms
+        ("defence", "defense"),
+        ("defences", "defenses"),
+        ("offence", "offense"),
+        ("offences", "offenses"),
+        ("licence", "license"),
+        ("licences", "licenses"),
+        ("pretence", "pretense"),
+        ("pretences", "pretenses"),
+        # -ogue / -og forms
+        ("logues", "logs"),
+        ("logue", "log"),
+        # -ll- / -l- forms
+        ("lling", "ling"),
+        ("lled", "led"),
+        ("ller", "ler"),
+        ("llers", "lers"),
+        ("llment", "lment"),
+    ]
+
+    for s_uk, s_us in pairs:
+        if w1_low.endswith(s_uk) and w2_low.endswith(s_us):
+            prefix1 = w1_low[:-len(s_uk)]
+            prefix2 = w2_low[:-len(s_us)]
+            if prefix1 == prefix2 and len(prefix1) >= 2:
+                return True
+        if w1_low.endswith(s_us) and w2_low.endswith(s_uk):
+            prefix1 = w1_low[:-len(s_us)]
+            prefix2 = w2_low[:-len(s_uk)]
+            if prefix1 == prefix2 and len(prefix1) >= 2:
+                return True
+
+    # Double 'l' vs single 'l' inside words (e.g. modelled / modeled, travelled / traveled)
+    if w1_low.replace("ll", "l") == w2_low.replace("ll", "l") and len(w1_low) >= 4:
+        return True
+
+    # ae/oe vs e (e.g. anaemia / anemia, paediatric / pediatric, foetus / fetus)
+    simplified1 = w1_low.replace("ae", "e").replace("oe", "e")
+    simplified2 = w2_low.replace("ae", "e").replace("oe", "e")
+    if simplified1 == simplified2 and simplified1 != w1_low:
+        return True
+
+    return False
+
+
 class GeneralSpellChecker(BaseHandler):
     """
     Uses pyspellchecker to find genuine misspellings that are neither UK nor US
@@ -618,7 +728,8 @@ class GeneralSpellChecker(BaseHandler):
     Falls back silently if pyspellchecker is not installed.
 
     Protects:
-    - Regional words from spelling.json.
+    - Regional words from spelling.json and LanguageTool active variant (en-AU, en-GB, en-US).
+    - Regional variant pairs (e.g. -ise vs -ize, -our vs -or, -re vs -er) under AU/UK/Oxford profiles.
     - Acronyms and initialisms (UNESCO, WHO, NATO, CSIRO, etc.).
     - Mixed-case / CamelCase technical terms (UniSC, TensorFlow, OpenAI, PubMed, LaTeX, LeCun).
     - Document-level proper nouns harvested from author bylines, affiliations,
@@ -637,8 +748,23 @@ class GeneralSpellChecker(BaseHandler):
         document_proper_nouns: Optional[Set[str]] = None,
         document_author_names: Optional[Set[str]] = None,
         llm_handler: Optional[Any] = None,
+        profile: Optional[Dict[str, Any]] = None,
+        language_tool: Optional[Any] = None,
     ):
         super().__init__(target_language, {})
+        self.profile = profile or {}
+        self.language_tool = language_tool
+        self.spelling_config = spelling_config or {}
+        self._lt_valid_words: Set[str] = set()
+        self._lt_invalid_words: Set[str] = set()
+
+        profile_lang = (self.profile.get("language_variant") or self.target_language).lower()
+        is_jsd = self.profile.get("publisher") == "JSD Journal"
+        self.is_oxford = "oxford" in profile_lang or is_jsd
+        self.is_au = "au" in profile_lang
+        self.is_uk = "gb" in profile_lang or "uk" in profile_lang or self.is_oxford
+        self.is_us = "us" in profile_lang and not (self.is_au or self.is_uk or self.is_oxford)
+
         self.protected_words: Set[str] = set(w.lower() for w in protected_words)
         self.document_proper_nouns: Set[str] = set(w.lower() for w in (document_proper_nouns or []))
         self.document_author_names: Set[str] = set(document_author_names or [])
@@ -668,6 +794,9 @@ class GeneralSpellChecker(BaseHandler):
                     "liter", "traveled", "modeled", "jewelry", "defense",
                     "offense", "license", "program", "catalog", "organize",
                     "realize", "analyze", "emphasize", "recognize",
+                    "memorise", "memorize", "discretise", "discretize",
+                    "discretisation", "discretization", "neighbour", "neighbor",
+                    "neighbouring", "neighboring", "neighbourhood", "neighborhood",
                 ]
 
             if regional_words:
@@ -734,6 +863,26 @@ class GeneralSpellChecker(BaseHandler):
             w = clean_raw.lower()
             if w in self.protected_words or w in self.document_proper_nouns or clean_raw in self.document_author_names:
                 continue
+
+            # Fast validation via LanguageTool for active regional variants
+            if self.language_tool and (self.is_au or self.is_uk or self.is_oxford):
+                if w in self._lt_valid_words:
+                    continue
+                if w not in self._lt_invalid_words:
+                    try:
+                        lt_matches = [
+                            match for match in self.language_tool.check(clean_raw)
+                            if "SPELL" in match.rule_id.upper() or "MORFOLOGIK" in match.rule_id.upper()
+                        ]
+                        if not lt_matches:
+                            self._lt_valid_words.add(w)
+                            if self.checker:
+                                self.checker.word_frequency.load_words([w])
+                            continue
+                        else:
+                            self._lt_invalid_words.add(w)
+                    except Exception as e:
+                        logger.debug("LanguageTool check failed for %s: %s", clean_raw, e)
 
             words_to_check.append(word_raw)
 
@@ -832,6 +981,13 @@ class GeneralSpellChecker(BaseHandler):
                 if correction not in self.checker.word_frequency:
                     continue
 
+                # Regional variant protection: under AU, UK, or Oxford profiles, never replace an AU/UK spelling with a US spelling as a typo
+                if is_regional_variant_pair(w_lower, correction, self.spelling_config):
+                    if self.is_au or self.is_uk or self.is_oxford:
+                        if self.checker:
+                            self.checker.word_frequency.load_words([w_lower])
+                        continue
+
                 corrected = _preserve_case(word, correction)
                 # At sentence start, verify the candidate is a standard high-frequency English word
                 # (e.g. Teh -> The, Recieve -> Receive), not an author surname being corrupted
@@ -891,6 +1047,8 @@ class GrammarHandler(BaseHandler):
         document_proper_nouns: Optional[Set[str]] = None,
         document_author_names: Optional[Set[str]] = None,
         llm_handler: Optional[Any] = None,
+        language_tool: Optional[Any] = None,
+        profile: Optional[Dict[str, Any]] = None,
     ):
         super().__init__(target_language, config)
         self.protected_words: Set[str] = set(w.lower() for w in (protected_words or []))
@@ -899,20 +1057,28 @@ class GrammarHandler(BaseHandler):
         if document_author_names:
             self.document_proper_nouns.update(w.lower() for w in document_author_names)
         self.llm_handler = llm_handler
-        try:
-            # Map internal engine codes to language_tool_python codes
-            tl = target_language.lower()
-            if "uk" in tl or "gb" in tl or "oxford" in tl:
-                lang_code = "en-GB"
-            elif "au" in tl or "macquarie" in tl:
-                lang_code = "en-AU"
-            else:
-                lang_code = "en-US"
-            import language_tool_python
-            self.tool = language_tool_python.LanguageTool(lang_code)
-        except Exception as e:
-            print(f"Failed to initialize LanguageTool: {e}")
-            self.tool = None
+        self.profile = profile or {}
+        profile_lang = (self.profile.get("language_variant") or self.target_language).lower()
+        is_jsd = self.profile.get("publisher") == "JSD Journal"
+        self.is_oxford = "oxford" in profile_lang or is_jsd
+
+        if language_tool is not None:
+            self.tool = language_tool
+        else:
+            try:
+                # Map internal engine codes to language_tool_python codes
+                tl = target_language.lower()
+                if "uk" in tl or "gb" in tl or "oxford" in tl:
+                    lang_code = "en-GB"
+                elif "au" in tl or "macquarie" in tl:
+                    lang_code = "en-AU"
+                else:
+                    lang_code = "en-US"
+                import language_tool_python
+                self.tool = language_tool_python.LanguageTool(lang_code)
+            except Exception as e:
+                print(f"Failed to initialize LanguageTool: {e}")
+                self.tool = None
 
     def set_document_context(
         self,
@@ -949,6 +1115,9 @@ class GrammarHandler(BaseHandler):
             for match in matches:
                 # Check protected run spans
                 if _span_is_protected(match.offset, match.offset + match.error_length, protected_spans):
+                    continue
+
+                if match.rule_id == "OXFORD_SPELLING_Z_NOT_S" and not self.is_oxford:
                     continue
 
                 matched_text = text[match.offset:match.offset + match.error_length]

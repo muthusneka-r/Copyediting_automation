@@ -126,12 +126,29 @@ class TestDecimalLeadingZero:
         assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res5]
         res6 = _check(engine, "The correlation was r = -.42 in the study.")
         assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res6]
+        res7 = _check(engine, "Significance reached p = .3 in this cohort.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res7]
+
+        # Alphanumeric section, appendix, and table identifiers must NOT be flagged as decimals
+        res_sec1 = _check(engine, "The project V&V log (see Section E.3 of the Module 3 companion workbook) is where checks occur.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res_sec1]
+        res_sec2 = _check(engine, "Refer to Appendix A.1 for detailed proofs.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res_sec2]
+        res_sec3 = _check(engine, "Data are summarized in Table B.2.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res_sec3]
+        res_sec4 = _check(engine, "As explained in Section .3, procedures were validated.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res_sec4]
+        res_sec5 = _check(engine, "Shown in Figure C.4 is the updated diagram.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res_sec5]
+        res_sec6 = _check(engine, "Procedures are outlined in Module 3.2.")
+        assert "DECIMAL_LEADING_ZERO" not in [r.rule_id for r in res_sec6]
 
         # Live run check: ensure text is unchanged
         for text in [
             "The p-value of .05 was used.",
             "A correlation of r = -.42 was noted.",
-            "They fired a .303 rifle."
+            "They fired a .303 rifle.",
+            "Please see Section E.3 of the workbook."
         ]:
             p = Paragraph(id="p_stat", text=text, runs=[Run(text=text)], style_name="Normal")
             engine.process_paragraph(p, dry_run=False)
@@ -144,6 +161,11 @@ class TestDecimalLeadingZero:
             ("A dose of .25 mg.", "A dose of 0.25 mg."),
             ("We observed .12 grams.", "We observed 0.12 grams."),
             ("The value is .5 of the total.", "The value is 0.5 of the total."),
+            ("The value was .3 across trials.", "The value was 0.3 across trials."),
+            ("Grade A scored .5 on the index.", "Grade A scored 0.5 on the index."),
+            ("Sample X1 weighed .25 kg.", "Sample X1 weighed 0.25 kg."),
+            ("Cohort B showed .75 completion rate.", "Cohort B showed 0.75 completion rate."),
+            ("Participant P3 achieved .85 accuracy.", "Participant P3 achieved 0.85 accuracy."),
         ]
         for original, expected in cases:
             r = _check(engine, original, "DECIMAL_LEADING_ZERO")
@@ -717,6 +739,113 @@ class TestVsUsage:
         results = _check(engine, "Consider the comparison (group A vs group B).")
         ids = [r.rule_id for r in results]
         assert "VS_PARENTHETICAL" not in ids
+
+    def test_table_heading_vs_suppresses_autofix(self, engine):
+        # In compact table header cells, vs must NOT be auto-fixed into versus
+        para = Paragraph(
+            id="p_tbl_head",
+            text="Error vs exact (%)",
+            runs=[Run(text="Error vs exact (%)")],
+            style_name="Table Header",
+            source="table:0:r0c3",
+            is_heading=True
+        )
+        results = engine.process_paragraph(para, para_index=0, dry_run=True)
+        vs_res = [r for r in results if r.rule_id == "VS_RUNNING_TEXT"]
+        assert len(vs_res) == 1
+        assert vs_res[0].status == "Fail"
+        assert vs_res[0].severity == "Suggestion"
+        assert vs_res[0].corrected == ""
+
+        # Confirm non-destructive behavior in live mode
+        engine.process_paragraph(para, para_index=0, dry_run=False)
+        assert para.text == "Error vs exact (%)"
+
+    def test_actual_docx_table_header_vs_integration(self, engine):
+        import tempfile
+        import docx
+        from docx.oxml import OxmlElement
+        from journal_engine.parser.docx_parser import DocxParser
+
+        doc = docx.Document()
+        doc.add_paragraph("We compare Group A vs Group B in standard text.")
+
+        # Table 1: with designated header row (<w:tblHeader/>)
+        tbl1 = doc.add_table(rows=2, cols=2)
+        trPr1 = tbl1.rows[0]._tr.get_or_add_trPr()
+        trPr1.append(OxmlElement("w:tblHeader"))
+        tbl1.rows[0].cells[0].paragraphs[0].text = "Variable"
+        tbl1.rows[0].cells[1].paragraphs[0].text = "Error vs exact (%)"
+        tbl1.rows[1].cells[0].paragraphs[0].text = "Model A"
+        tbl1.rows[1].cells[1].paragraphs[0].text = "Evaluated under training vs test conditions"
+
+        # Table 2: WITHOUT designated header row (plain data table)
+        tbl2 = doc.add_table(rows=1, cols=2)
+        tbl2.rows[0].cells[0].paragraphs[0].text = "Param 1"
+        tbl2.rows[0].cells[1].paragraphs[0].text = "Design vs benchmark specification"
+
+        with tempfile.NamedTemporaryFile(suffix=".docx", delete=False) as f:
+            temp_in = f.name
+        doc.save(temp_in)
+
+        try:
+            parser = DocxParser(temp_in)
+            dom = parser.parse()
+
+            # Verify Dry-run: Header cell produces Suggestion (Fail); body cells produce Auto-fixed
+            dry_results = []
+            for idx, p in enumerate(dom.raw_paragraphs):
+                res = engine.process_paragraph(p, para_index=idx, dry_run=True)
+                dry_results.extend([(p.text, r) for r in res if r.rule_id == "VS_RUNNING_TEXT"])
+
+            # 1. Header cell with 'vs': Suggestion only, not auto-fixed
+            hdr_vs = [r for t, r in dry_results if "Error vs exact" in t]
+            assert len(hdr_vs) == 1
+            assert hdr_vs[0].status == "Fail"
+            assert hdr_vs[0].severity == "Suggestion"
+            assert hdr_vs[0].corrected == ""
+
+            # 2. Table 1 body cell with 'vs': Auto-fixed to versus
+            body_cell_vs = [r for t, r in dry_results if "training vs test" in t]
+            assert len(body_cell_vs) == 1
+            assert body_cell_vs[0].status == "Auto-fixed"
+            assert body_cell_vs[0].corrected == "versus"
+
+            # 3. Document body paragraph: Auto-fixed to versus
+            doc_body_vs = [r for t, r in dry_results if "Group A vs Group B" in t]
+            assert len(doc_body_vs) == 1
+            assert doc_body_vs[0].status == "Auto-fixed"
+
+            # 4. Table 2 (no designated header): Row 0 cell is Auto-fixed to versus
+            tbl2_vs = [r for t, r in dry_results if "Design vs benchmark" in t]
+            assert len(tbl2_vs) == 1
+            assert tbl2_vs[0].status == "Auto-fixed"
+
+            # Live run and save: confirm header remains untouched while body prose is updated
+            for idx, p in enumerate(dom.raw_paragraphs):
+                engine.process_paragraph(p, para_index=idx, dry_run=False)
+
+            with tempfile.NamedTemporaryFile(suffix=".docx", delete=False) as f_out:
+                temp_out = f_out.name
+
+            try:
+                parser.save_corrected_document(dom, temp_out)
+                doc_saved = docx.Document(temp_out)
+
+                # Body prose updated to versus
+                assert doc_saved.paragraphs[0].text == "We compare Group A versus Group B in standard text."
+                # Table 1 Header text UNCHANGED (preserved for compact display)
+                assert doc_saved.tables[0].rows[0].cells[1].paragraphs[0].text == "Error vs exact (%)"
+                # Table 1 Body cell updated to versus
+                assert doc_saved.tables[0].rows[1].cells[1].paragraphs[0].text == "Evaluated under training versus test conditions"
+                # Table 2 (no designated header) updated to versus
+                assert doc_saved.tables[1].rows[0].cells[1].paragraphs[0].text == "Design versus benchmark specification"
+            finally:
+                if os.path.exists(temp_out):
+                    os.unlink(temp_out)
+        finally:
+            if os.path.exists(temp_in):
+                os.unlink(temp_in)
 
 
 class TestFigureAndTableCallouts:

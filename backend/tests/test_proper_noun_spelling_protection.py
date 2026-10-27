@@ -233,6 +233,46 @@ class TestProperNounSpellingProtection(unittest.TestCase):
         self.assertIn("buderim", classifications)
         self.assertTrue(classifications["buderim"]["is_proper_noun"])
 
+    def test_gemini_batch_classification_through_process_document_path(self):
+        """
+        Verify that LanguageEngine.process_document() executes the full batch classification
+        path when llm_handler is active, without UnboundLocalError or crash, protecting
+        classified proper nouns while catching genuine prose typos.
+        """
+        handler = GeminiLLMHandler("en-AU", "dummy-key", profile={"publisher": "UniSC / Risepoint"})
+        mock_response = MagicMock()
+        mock_response.text = '''[
+            {
+                "id": "pn_buderim",
+                "word": "Buderim",
+                "is_proper_noun": true,
+                "is_genuine_typo": false,
+                "suggested_correction": null,
+                "confidence": 0.98,
+                "reason": "Town in Queensland, Australia."
+            }
+        ]'''
+        handler.client = MagicMock()
+        handler.client.models.generate_content.return_value = mock_response
+
+        engine = LanguageEngine(
+            target_language="en-AU",
+            config_dir=CONFIG_DIR,
+            profile={"publisher": "UniSC / Risepoint", "language_variant": "en-AU"}
+        )
+        engine.llm_handler = handler
+
+        text = "The field trial took place at Buderim, where we recieve reliable data."
+        dom = self._make_dom([text])
+        _, results, _ = engine.process_document(dom, dry_run=True, full_text=text)
+
+        flagged_originals = {r.original for r in results if r.rule_id in ("LANG_TYPO", "LANG_SPELLING") or "MORFOLOGIK" in r.rule_id}
+        self.assertNotIn("Buderim", flagged_originals, "Buderim should be protected by Gemini classification")
+
+        typo_map = {r.original: r.corrected for r in results if r.rule_id == "LANG_TYPO"}
+        self.assertIn("recieve", typo_map, "Genuine typo 'recieve' must still be caught")
+        self.assertEqual(typo_map["recieve"], "receive")
+
     def test_gemini_unavailable_or_rate_limited_fallback_is_resilient(self):
         """
         When Gemini fails due to rate limits or API errors, deterministic checks keep working
@@ -421,7 +461,107 @@ class TestProperNounSpellingProtection(unittest.TestCase):
         self.assertIn("reslts", typo_map)
         self.assertEqual(typo_map["reslts"], "results")
 
+    def test_australian_spelling_accuracy_unisc(self):
+        """
+        Regression test: In the UniSC profile (en-AU), valid Australian English spellings
+        including 'discretisation', 'memorise', 'neighbouring', 'colour'
+        must not be flagged as genuine spelling errors or typos.
+        Genuine misspellings ('recieve', 'accomodate', 'teh', 'discretissation') must still be detected.
+        """
+        engine_unisc = LanguageEngine(
+            target_language="en-AU",
+            config_dir=CONFIG_DIR,
+            profile={"publisher": "UniSC Risepoint", "language_variant": "en-AU"}
+        )
+        para_valid = (
+            "The discretisation of neighbouring grid cells allowed researchers to memorise "
+            "the formulation, while colour and organisation characterised the model."
+        )
+        para_typos = (
+            "However, we recieve unstable output when we accomodate teh parameters with discretissation errors."
+        )
+        dom = self._make_dom([para_valid, para_typos])
+        _, results, _ = engine_unisc.process_document(dom, dry_run=True)
+
+        spelling_errors = [
+            r for r in results
+            if r.rule_id in ("LANG_TYPO", "LANG_SPELLING") or "MORFOLOGIK" in r.rule_id
+        ]
+        flagged_originals = {r.original.lower() for r in spelling_errors}
+
+        # Valid Australian spellings must NOT be flagged
+        for valid_au_word in ["discretisation", "memorise", "neighbouring", "colour", "organisation", "characterised"]:
+            self.assertNotIn(valid_au_word, flagged_originals, f"Valid Australian spelling '{valid_au_word}' must not be flagged")
+
+        # Genuine misspellings MUST be flagged as typos
+        typo_map = {r.original.lower(): r.corrected.lower() for r in results if r.rule_id == "LANG_TYPO"}
+        self.assertIn("recieve", typo_map)
+        self.assertEqual(typo_map["recieve"], "receive")
+        self.assertIn("accomodate", typo_map)
+        self.assertEqual(typo_map["accomodate"], "accommodate")
+        self.assertIn("teh", typo_map)
+        self.assertEqual(typo_map["teh"], "the")
+        self.assertIn("discretissation", typo_map)
+
+    def test_profile_isolation_spelling_conventions_au_jsd_sage(self):
+        """
+        Ensures UniSC (en-AU), Sage India (en-GB), and JSD (en-GB-oxford) maintain
+        their respective regional spelling conventions without cross-contamination.
+        """
+        # 1. UniSC (en-AU): Australian English (Macquarie / Style Manual: -ise, -our, -re)
+        engine_unisc = LanguageEngine(
+            target_language="en-AU",
+            config_dir=CONFIG_DIR,
+            profile={"publisher": "UniSC Risepoint", "language_variant": "en-AU"}
+        )
+        dom_unisc = self._make_dom(["The neighbouring centres specialise in discretisation and memorise techniques."])
+        _, res_unisc, _ = engine_unisc.process_document(dom_unisc, dry_run=True)
+        unisc_typos = {r.original.lower() for r in res_unisc if r.rule_id == "LANG_TYPO"}
+        self.assertNotIn("neighbouring", unisc_typos)
+        self.assertNotIn("centres", unisc_typos)
+        self.assertNotIn("specialise", unisc_typos)
+        self.assertNotIn("discretisation", unisc_typos)
+        self.assertNotIn("memorise", unisc_typos)
+
+        # 2. Sage India (en-GB): British English (-ise, -our, -re)
+        engine_sage = LanguageEngine(
+            target_language="en-GB",
+            config_dir=CONFIG_DIR,
+            profile={"publisher": "Sage India", "language_variant": "en-GB"}
+        )
+        dom_sage = self._make_dom([
+            "The neighbouring organisation will prioritise sustainable labour.",
+            "American spelling neighboring is tested."
+        ])
+        _, res_sage, _ = engine_sage.process_document(dom_sage, dry_run=True)
+        sage_typos = {r.original.lower() for r in res_sage if r.rule_id == "LANG_TYPO"}
+        self.assertNotIn("neighbouring", sage_typos)
+        self.assertNotIn("organisation", sage_typos)
+        self.assertNotIn("prioritise", sage_typos)
+        self.assertNotIn("labour", sage_typos)
+        # In Sage India (UK), 'neighboring' is converted to UK 'neighbouring' via SpellingHandler
+        sage_spelling_fixes = {r.original.lower(): r.corrected.lower() for r in res_sage if r.rule_id == "LANG_SPELLING"}
+        if "neighboring" in sage_spelling_fixes:
+            self.assertEqual(sage_spelling_fixes["neighboring"], "neighbouring")
+
+        # 3. JSD (en-GB-oxford): Oxford English (-ize with UK -our, -re)
+        engine_jsd = LanguageEngine(
+            target_language="en-GB-oxford",
+            config_dir=CONFIG_DIR,
+            profile={"publisher": "JSD Journal", "language_variant": "en-GB-oxford"}
+        )
+        dom_jsd = self._make_dom([
+            "The neighbouring centre utilized advanced methods to organize the data.",
+            "We recieve great feedback."
+        ])
+        _, res_jsd, _ = engine_jsd.process_document(dom_jsd, dry_run=True)
+        jsd_typos = {r.original.lower(): r.corrected.lower() for r in res_jsd if r.rule_id == "LANG_TYPO"}
+        self.assertNotIn("neighbouring", jsd_typos)
+        self.assertNotIn("centre", jsd_typos)
+        self.assertNotIn("organize", jsd_typos)
+        self.assertIn("recieve", jsd_typos)
+        self.assertEqual(jsd_typos["recieve"], "receive")
+
 
 if __name__ == "__main__":
     unittest.main()
-
