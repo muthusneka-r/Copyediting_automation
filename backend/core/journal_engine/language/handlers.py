@@ -1187,6 +1187,11 @@ class GrammarHandler(BaseHandler):
 # GeminiLLMHandler
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Import from the shared lightweight config module so that Django settings.py
+# and models.py can use it without pulling in the full language-engine stack.
+from journal_engine.gemini_config import DEFAULT_GEMINI_MODEL, get_gemini_model  # noqa: F401
+
+
 class GeminiLLMHandler(BaseHandler):
     """
     Uses the Gemini API to detect advanced grammar, flow, and stylistic issues.
@@ -1201,20 +1206,22 @@ class GeminiLLMHandler(BaseHandler):
         profile: Optional[Dict[str, Any]] = None,
         document_id: Optional[str] = None,
         condition_version: str = "2.0-flash-clarity-v1",
+        model_name: Optional[str] = None,
     ):
         super().__init__(target_language, {})
         self.api_key = api_key
         self.profile = profile or {}
         self.client = None
         self.document_id = document_id
+        self.model_name = (model_name or "").strip() or get_gemini_model()
         self.condition_version = condition_version
         self.is_si_jsd = self.profile.get("publisher") in ("JSD Journal", "Sage India")
-        if genai:
+        if genai and bool((self.api_key or "").strip()):
             try:
                 self.client = genai.Client(api_key=self.api_key)
             except Exception as e:
                 print(f"Failed to initialize Gemini client: {e}")
-        else:
+        elif not genai:
             print("google-genai not installed. GeminiLLMHandler disabled.")
 
     def validate_semantic_variant(self, word: str, target_variant: str, context_sentence: str) -> Dict[str, Any]:
@@ -1231,7 +1238,7 @@ class GeminiLLMHandler(BaseHandler):
                 "reason": "[API_FAILURE] Gemini client not initialised (no API key provided)."
             }
 
-        _MODEL = "gemini-2.0-flash"
+        _MODEL = self.model_name
         condition_id = "SEMANTIC_SPELLING_VALIDATION"
         item_id = f"sem_{word}_{target_variant}"
         cached_result = None
@@ -1362,7 +1369,7 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
                 "reason": "[API_FAILURE] Gemini client not initialised (no API key provided)."
             }
 
-        _MODEL = "gemini-2.0-flash"
+        _MODEL = self.model_name
         condition_id = "AI_CITATION_MATCH"
         cit_raw = citation.get("raw", "")
         cit_author = citation.get("author", "")
@@ -1511,7 +1518,7 @@ JSON FORMAT ONLY:
         missing_candidates: List[Dict[str, str]] = []
 
         condition_id = "PROPER_NOUN_CLASSIFICATION"
-        _MODEL = "gemini-2.0-flash"
+        _MODEL = self.model_name
 
         # 1. Lookup in AnalysisTracker cache if document_id is present
         if self.document_id:
@@ -2445,7 +2452,7 @@ Input JSON:
             for attempt in range(max_retries):
                 try:
                     response = self.client.models.generate_content(
-                        model='gemini-2.0-flash',
+                        model=self.model_name,
                         contents=prompt,
                         config=genai_types.GenerateContentConfig(
                             response_mime_type="application/json",
@@ -2543,7 +2550,7 @@ Input JSON:
                                 results_by_id=results_by_id,
                                 condition_id=condition_id,
                                 condition_version=self.condition_version,
-                                model_name='gemini-2.0-flash',
+                                model_name=self.model_name,
                             )
                         except Exception as e:
                             logger.error("Failed to record completed batch in AnalysisTracker: %s", e)
@@ -2578,7 +2585,7 @@ Input JSON:
                                         condition_id=condition_id,
                                         condition_version=self.condition_version,
                                         error_msg=f"{error_class}: {api_message}",
-                                        model_name='gemini-2.0-flash'
+                                        model_name=self.model_name
                                     )
                             except Exception as err:
                                 logger.error("Failed to record batch failure: %s", err)

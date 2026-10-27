@@ -192,7 +192,10 @@ REST_FRAMEWORK = {
 }
 
 # ── App settings ──────────────────────────────────────────────────────────────
+from journal_engine.gemini_config import DEFAULT_GEMINI_MODEL, get_gemini_model  # noqa: F401
+
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = get_gemini_model()
 
 # Configs dir
 CONFIGS_DIR = os.path.join(BACKEND_DIR, "configs")

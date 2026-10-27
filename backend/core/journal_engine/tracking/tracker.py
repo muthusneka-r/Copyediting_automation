@@ -4,6 +4,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple, Set
+from journal_engine.gemini_config import get_gemini_model
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ class AnalysisTracker:
         results_by_id: Dict[str, List[Dict[str, Any]]],
         condition_id: str,
         condition_version: str,
-        model_name: str = "gemini-2.0-flash",
+        model_name: Optional[str] = None,
         scope: str = "paragraph",
         dependency_hash: str = ""
     ):
@@ -144,10 +145,13 @@ class AnalysisTracker:
         try:
             from django.db import transaction
             from api_app.models import AnalysisDocument, AnalysisRecord
+            from journal_engine.gemini_config import get_gemini_model
 
             doc = AnalysisDocument.objects.filter(document_id=document_id).first()
             if not doc:
                 return
+
+            effective_model = (model_name or "").strip() or get_gemini_model()
 
             with transaction.atomic():  # type: ignore
                 for item in batch_items:
@@ -167,7 +171,7 @@ class AnalysisTracker:
                             "dependency_hash": dependency_hash,
                             "status": "completed",
                             "result": {"rule_results": item_results},
-                            "model_name": model_name,
+                            "model_name": effective_model,
                             "error_info": "",
                         }
                     )
@@ -183,7 +187,7 @@ class AnalysisTracker:
         condition_id: str,
         condition_version: str,
         error_msg: str,
-        model_name: str = "gemini-2.0-flash",
+        model_name: Optional[str] = None,
         scope: str = "paragraph"
     ):
         """
@@ -191,11 +195,13 @@ class AnalysisTracker:
         """
         try:
             from api_app.models import AnalysisDocument, AnalysisRecord
+            from journal_engine.gemini_config import get_gemini_model
 
             doc = AnalysisDocument.objects.filter(document_id=document_id).first()
             if not doc:
                 return
 
+            effective_model = (model_name or "").strip() or get_gemini_model()
             c_hash = compute_content_hash(item_text)
             rec, _ = AnalysisRecord.objects.get_or_create(
                 document=doc,
@@ -203,12 +209,13 @@ class AnalysisTracker:
                 condition_id=condition_id,
                 condition_version=condition_version,
                 content_hash=c_hash,
-                defaults={"scope": scope, "model_name": model_name}
+                defaults={"scope": scope, "model_name": effective_model}
             )
             rec.status = "failed"
             rec.error_info = error_msg
             rec.retry_count += 1
-            rec.save(update_fields=["status", "error_info", "retry_count", "checked_at"])
+            rec.model_name = effective_model
+            rec.save(update_fields=["status", "error_info", "retry_count", "checked_at", "model_name"])
         except Exception as e:
             logger.error("Failed to record failure for item %s: %s", item_id, e)
 
@@ -291,7 +298,7 @@ class AnalysisTracker:
                         "dependency_hash": r.get("dependency_hash", ""),
                         "status": r.get("status", "completed"),
                         "result": r.get("result", {}),
-                        "model_name": r.get("model", "gemini-2.0-flash"),
+                        "model_name": r.get("model") or get_gemini_model(),
                         "error_info": r.get("error_info", ""),
                         "retry_count": r.get("retry_count", 0),
                     }

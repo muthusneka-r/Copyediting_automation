@@ -1,4 +1,5 @@
 from django.db import models
+from journal_engine.gemini_config import DEFAULT_GEMINI_MODEL
 
 
 class AnalysisDocument(models.Model):
@@ -94,7 +95,7 @@ class AnalysisRecord(models.Model):
     revision = models.IntegerField(default=1, db_index=True)
 
     result = models.JSONField(default=dict, blank=True)
-    model_name = models.CharField(max_length=64, default="gemini-2.0-flash")
+    model_name = models.CharField(max_length=64, default=DEFAULT_GEMINI_MODEL)
     error_info = models.TextField(blank=True, default="")
     retry_count = models.IntegerField(default=0)
     checked_at = models.DateTimeField(auto_now=True)

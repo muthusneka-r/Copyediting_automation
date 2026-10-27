@@ -21,6 +21,7 @@ class LanguageEngine:
         profile: Optional[Dict[str, Any]] = None,
         document_id: Optional[str] = None,
         condition_version: str = "2.0-flash-clarity-v1",
+        model_name: Optional[str] = None,
     ):
         self.profile = profile or {}
         profile_lang = self.profile.get("language_variant")
@@ -31,6 +32,7 @@ class LanguageEngine:
         self.config_dir = config_dir
         self.document_id = document_id
         self.condition_version = condition_version
+        self.model_name = (model_name or "").strip() or None
 
         # Load configs
         self.spelling_config    = self._load_json("spelling.json")
@@ -49,6 +51,7 @@ class LanguageEngine:
                 profile=self.profile,
                 document_id=self.document_id,
                 condition_version=self.condition_version,
+                model_name=self.model_name,
             )
         else:
             print("[LanguageEngine] Gemini API state: NOT CONFIGURED (no key provided)")
