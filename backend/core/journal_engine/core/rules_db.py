@@ -33,6 +33,7 @@ class ProfileDB:
         # and must NOT resolve to 'jsd.json' (Journal of Surgical Dermatology).
         alias_map = {
             "jsd": "jsd.json",
+            "jsd.json": "jsd.json",
             "journal_of_surgical_dermatology": "jsd.json",
             "journal of surgical dermatology": "jsd.json",
             "journal of surgical dermatology (jsd)": "jsd.json",
@@ -41,22 +42,39 @@ class ProfileDB:
             "jesd": "sage_india.json",
             "sage_india": "sage_india.json",
             "sage india": "sage_india.json",
+            "sage_india.json": "sage_india.json",
             "si": "sage_india.json",
             "unisc": "unisc_risepoint.json",
+            "unisc.json": "unisc_risepoint.json",
             "unisc_risepoint": "unisc_risepoint.json",
+            "unisc_risepoint.json": "unisc_risepoint.json",
+            "unisc risepoint": "unisc_risepoint.json",
+            "unisc / risepoint": "unisc_risepoint.json",
+            "unisc risepoint core style guide": "unisc_risepoint.json",
+            "unisc risepoint core style guide.json": "unisc_risepoint.json",
+            "unisc_risepoint_core_style_guide": "unisc_risepoint.json",
+            "unisc_risepoint_core_style_guide.json": "unisc_risepoint.json",
         }
         clean_name = (profile_name or "").strip().lower()
         if clean_name in alias_map:
             resolved_filename = alias_map[clean_name]
-        elif not clean_name.endswith(".json"):
-            resolved_filename = f"{clean_name}.json"
         else:
-            resolved_filename = profile_name
+            norm = re.sub(r"[\s\-_/]+", " ", clean_name).strip()
+            if norm.startswith("unisc") or "risepoint" in norm:
+                resolved_filename = "unisc_risepoint.json"
+            elif not clean_name.endswith(".json"):
+                resolved_filename = f"{clean_name}.json"
+            else:
+                resolved_filename = profile_name
 
         profile_path = os.path.join(configs_dir, resolved_filename)
         
         if not os.path.exists(profile_path):
-            profile_path = os.path.join(configs_dir, "sage_india.json")
+            alt_path = os.path.join(get_configs_dir(), resolved_filename)
+            if os.path.exists(alt_path):
+                profile_path = alt_path
+            else:
+                profile_path = os.path.join(configs_dir, "sage_india.json")
             
         try:
             with open(profile_path, "r", encoding="utf-8") as f:

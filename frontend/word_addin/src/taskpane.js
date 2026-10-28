@@ -45,6 +45,19 @@ function isNeedsReviewIssue(issue) {
     );
 }
 
+function isMultipleSpacesRule(ruleId) {
+    if (!ruleId) return false;
+    var r = String(ruleId).toUpperCase();
+    return r === 'SPACING_MULTIPLE' ||
+           r === 'MULTIPLE_SPACES' ||
+           r === 'LANG_GRAMMAR_CONSECUTIVE_SPACES' ||
+           r === 'LANG_GRAMMAR_WHITESPACE_RULE' ||
+           r === 'CONSECUTIVE_SPACES' ||
+           r === 'WHITESPACE_RULE' ||
+           r.indexOf('_CONSECUTIVE_SPACES') !== -1 ||
+           r.indexOf('_WHITESPACE_RULE') !== -1;
+}
+
 function computeDocFingerprint(txt) {
     if (!txt) return '';
     var hash = 0;
@@ -346,8 +359,13 @@ CanonicalIssueStore.prototype.addOrUpdateSelection = function(newIssues, analyze
     // 2. Index incoming issues by canonical key
     var incomingKeys = new Set();
     var preparedNewIssues = [];
+    var selProfileKey = (window.currentProfile || (typeof currentProfile !== 'undefined' ? currentProfile : '')).toLowerCase();
+    var isSelUniSC = selProfileKey.indexOf('unisc') !== -1;
 
     (newIssues || []).forEach(function(issue) {
+        if (isSelUniSC && isMultipleSpacesRule(issue.rule_id)) {
+            return;
+        }
         var key = self.getIssueKey(issue);
         issue.canonicalKey = key;
         incomingKeys.add(key);
@@ -356,13 +374,11 @@ CanonicalIssueStore.prototype.addOrUpdateSelection = function(newIssues, analyze
 
     // 3. In analyzed paragraphs:
     // Any existing active/pending issue that is no longer returned was fixed by user edits.
-    var selProfileKey = (window.currentProfile || (typeof currentProfile !== 'undefined' ? currentProfile : '')).toLowerCase();
-    var isSelUniSC = selProfileKey.indexOf('unisc') !== -1;
     var selKeysToDelete = [];
 
     self.issues.forEach(function(existingIssue, key) {
         var gIdx = existingIssue.global_para_index !== undefined ? existingIssue.global_para_index : existingIssue.para_index;
-        if (isSelUniSC && existingIssue.rule_id === 'SPACING_MULTIPLE') {
+        if (isSelUniSC && isMultipleSpacesRule(existingIssue.rule_id)) {
             selKeysToDelete.push(key);
         } else if (analyzedSet.has(gIdx) && !incomingKeys.has(key)) {
             if (existingIssue.status === 'active' || existingIssue.status === 'pending_validation') {
@@ -424,8 +440,13 @@ CanonicalIssueStore.prototype.reconcileFullDocument = function(docIssues) {
     var self = this;
     var incomingKeys = new Set();
     var incomingList = docIssues || [];
+    var fullProfileKey = (window.currentProfile || (typeof currentProfile !== 'undefined' ? currentProfile : '')).toLowerCase();
+    var isFullUniSC = fullProfileKey.indexOf('unisc') !== -1;
 
     incomingList.forEach(function(issue) {
+        if (isFullUniSC && isMultipleSpacesRule(issue.rule_id)) {
+            return;
+        }
         var key = self.getIssueKey(issue);
         issue.canonicalKey = key;
         incomingKeys.add(key);
@@ -467,15 +488,13 @@ CanonicalIssueStore.prototype.reconcileFullDocument = function(docIssues) {
     });
 
     // Reconcile previous selection findings:
-    var fullProfileKey = (window.currentProfile || (typeof currentProfile !== 'undefined' ? currentProfile : '')).toLowerCase();
-    var isFullUniSC = fullProfileKey.indexOf('unisc') !== -1;
     var keysToDelete = [];
 
     self.issues.forEach(function(existingIssue, key) {
         if (!incomingKeys.has(key)) {
-            // If the rule is disabled/obsolete for this profile (e.g. SPACING_MULTIPLE for UniSC),
+            // If the rule is disabled/obsolete for this profile (e.g. multiple spaces for UniSC),
             // remove it completely from the store instead of retaining as resolved/stale.
-            if (isFullUniSC && existingIssue.rule_id === 'SPACING_MULTIPLE') {
+            if (isFullUniSC && isMultipleSpacesRule(existingIssue.rule_id)) {
                 keysToDelete.push(key);
             } else if (existingIssue.status === 'pending_validation') {
                 existingIssue.status = 'confirmed_missing';
@@ -487,7 +506,7 @@ CanonicalIssueStore.prototype.reconcileFullDocument = function(docIssues) {
                 existingIssue.resolved = true;
                 existingIssue.resolved_by = 'document_clean';
             }
-        } else if (isFullUniSC && existingIssue.rule_id === 'SPACING_MULTIPLE') {
+        } else if (isFullUniSC && isMultipleSpacesRule(existingIssue.rule_id)) {
             keysToDelete.push(key);
         }
     });
@@ -661,7 +680,7 @@ CanonicalIssueStore.prototype.loadFromStorage = function() {
                 var self = this;
                 var toDelete = [];
                 this.issues.forEach(function(iss, k) {
-                    if (iss.rule_id === 'SPACING_MULTIPLE') {
+                    if (isMultipleSpacesRule(iss.rule_id)) {
                         toDelete.push(k);
                     }
                 });

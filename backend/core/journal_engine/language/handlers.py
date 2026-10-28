@@ -1103,6 +1103,18 @@ class GrammarHandler(BaseHandler):
         is_jsd = self.profile.get("publisher") == "JSD Journal"
         self.is_oxford = "oxford" in profile_lang or is_jsd
 
+        publisher_name = (self.profile.get("publisher") or "").lower()
+        journal_name = (self.profile.get("journal_name") or "").lower()
+        doc_type = (self.profile.get("document_type") or "").lower()
+        tl = self.target_language.lower()
+        self.is_unisc = (
+            "unisc" in publisher_name
+            or "risepoint" in publisher_name
+            or "unisc" in journal_name
+            or "unisc" in tl
+            or doc_type == "courseware"
+        )
+
         if language_tool is not None:
             self.tool = language_tool
         else:
@@ -1165,6 +1177,19 @@ class GrammarHandler(BaseHandler):
                     continue
 
                 if match.rule_id == "OXFORD_SPELLING_Z_NOT_S" and not self.is_oxford:
+                    continue
+
+                # UniSC style guide intentionally excludes multiple-spaces / whitespace rules
+                if self.is_unisc and (
+                    match.rule_id in (
+                        "CONSECUTIVE_SPACES",
+                        "WHITESPACE_RULE",
+                        "MULTIPLE_SPACES",
+                        "SPACING_MULTIPLE",
+                    )
+                    or match.rule_id.endswith("_CONSECUTIVE_SPACES")
+                    or match.rule_id.endswith("_WHITESPACE_RULE")
+                ):
                     continue
 
                 matched_text = text[match.offset:match.offset + match.error_length]
