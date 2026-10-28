@@ -270,3 +270,128 @@ class TestOptimizationCSelectionAnalysis:
         # 'Snekanathan' should NOT be flagged as a spelling mistake because it was extracted from full_text!
         flagged_originals = [item.get("original") for item in data if item.get("category") == "Spelling"]
         assert "Snekanathan" not in flagged_originals
+
+
+# ==============================================================================
+# 4. OPTIMIZATION D TESTS: Paragraph Pre-Batching Offset & Boundary Fidelity
+# ==============================================================================
+
+class TestOptimizationDPreBatching:
+    @pytest.fixture(autouse=True)
+    def setup_engine(self):
+        self.engine = LanguageEngine(
+            target_language="us",
+            config_dir=os.path.join(backend_dir, "core", "journal_engine", "config"),
+        )
+        if not self.engine.language_tool:
+            pytest.skip("LanguageTool is not installed or available.")
+
+    def test_prebatch_paragraph_boundaries_exact_offsets(self):
+        """Errors at the very beginning (offset 0) and end of paragraphs map to exact local offsets."""
+        dom = DocumentDOM()
+        # Para 1 has a typo at the very end
+        p1_text = "This sentence ends with teh"
+        # Para 2 has a typo at offset 0 (lowercase sentence start) and an article error in middle
+        p2_text = "this is an test."
+
+        p1 = Paragraph(id="p1", text=p1_text, runs=[Run(text=p1_text)], style_name="Normal")
+        p2 = Paragraph(id="p2", text=p2_text, runs=[Run(text=p2_text)], style_name="Normal")
+        dom.raw_paragraphs = [p1, p2]
+
+        _, results, _ = self.engine.process_document(dom, dry_run=True)
+
+        # Check p1 cached matches
+        assert hasattr(p1, "_lt_matches_cache")
+        cached_p1_text, cached_p1_matches = p1._lt_matches_cache
+        assert cached_p1_text == p1_text
+        teh_matches = [m for m in cached_p1_matches if "teh" in p1_text[m.offset:m.offset + m.error_length]]
+        assert len(teh_matches) == 1
+        assert teh_matches[0].offset == 24  # 'This sentence ends with ' is 24 chars
+        assert teh_matches[0].error_length == 3
+
+        # Check p2 cached matches
+        assert hasattr(p2, "_lt_matches_cache")
+        cached_p2_text, cached_p2_matches = p2._lt_matches_cache
+        assert cached_p2_text == p2_text
+        # Offset 0 lowercase start
+        start_matches = [m for m in cached_p2_matches if m.offset == 0]
+        assert len(start_matches) >= 1
+        assert p2_text[start_matches[0].offset:start_matches[0].offset + start_matches[0].error_length] == "this"
+
+        # Article error 'an test' -> offset 8
+        an_matches = [m for m in cached_p2_matches if m.rule_id == "EN_A_VS_AN"]
+        assert len(an_matches) == 1
+        assert an_matches[0].offset == 8
+        assert p2_text[an_matches[0].offset:an_matches[0].offset + an_matches[0].error_length] == "an"
+
+    def test_prebatch_repeated_text_across_paragraphs(self):
+        """Identical text in separate paragraphs must correctly map matches to their respective paragraphs."""
+        dom = DocumentDOM()
+        text_content = "There is an error here."
+        p1 = Paragraph(id="p1", text=text_content, runs=[Run(text=text_content)], style_name="Normal")
+        p2 = Paragraph(id="p2", text="This paragraph is completely clean and valid.", runs=[Run(text="This paragraph is completely clean and valid.")], style_name="Normal")
+        p3 = Paragraph(id="p3", text=text_content, runs=[Run(text=text_content)], style_name="Normal")
+        dom.raw_paragraphs = [p1, p2, p3]
+
+        _, results, _ = self.engine.process_document(dom, dry_run=True)
+
+        assert hasattr(p1, "_lt_matches_cache")
+        assert hasattr(p2, "_lt_matches_cache")
+        assert hasattr(p3, "_lt_matches_cache")
+
+        # p1 and p3 should both have their own match instances at local offset 0 or clean
+        # p2 must have 0 matches in cache
+        _, p2_matches = p2._lt_matches_cache
+        assert len(p2_matches) == 0
+
+    def test_prebatch_with_empty_and_whitespace_paragraphs(self):
+        """Empty or whitespace-only paragraphs interspersed between text do not offset or corrupt match attribution."""
+        dom = DocumentDOM()
+        p1 = Paragraph(id="p1", text="This is an test.", runs=[Run(text="This is an test.")], style_name="Normal")
+        p_empty = Paragraph(id="pe", text="", runs=[], style_name="Normal")
+        p_space = Paragraph(id="ps", text="   \n  ", runs=[], style_name="Normal")
+        p2 = Paragraph(id="p2", text="Another sentence with teh mistake.", runs=[Run(text="Another sentence with teh mistake.")], style_name="Normal")
+        dom.raw_paragraphs = [p1, p_empty, p_space, p2]
+
+        _, results, _ = self.engine.process_document(dom, dry_run=True)
+
+        assert hasattr(p1, "_lt_matches_cache")
+        assert hasattr(p2, "_lt_matches_cache")
+        # Empty paragraphs are skipped and never assigned invalid cache
+        assert not hasattr(p_empty, "_lt_matches_cache")
+
+        # Verify p2 match offset for 'teh'
+        _, p2_matches = p2._lt_matches_cache
+        teh = [m for m in p2_matches if "teh" in p2.text[m.offset:m.offset + m.error_length]]
+        assert len(teh) == 1
+        assert p2.text[teh[0].offset:teh[0].offset + teh[0].error_length] == "teh"
+
+    def test_prebatch_produces_identical_findings_to_unbatched(self):
+        """Pre-batched check produces the exact same RuleResult list as checking each paragraph individually."""
+        paras_text = [
+            "This is an simple test case.",
+            "The results were analysed by teh committee.",
+            "Furthermore, there is an problem with the data.",
+        ]
+
+        # 1. Run WITH pre-batching
+        dom_batched = DocumentDOM()
+        for idx, t in enumerate(paras_text):
+            dom_batched.raw_paragraphs.append(Paragraph(id=f"pb_{idx}", text=t, runs=[Run(text=t)], style_name="Normal"))
+
+        _, results_batched, _ = self.engine.process_document(dom_batched, dry_run=True)
+
+        # 2. Run WITHOUT pre-batching (simulate by temporarily forcing eligible count to 0 or single para)
+        results_unbatched = []
+        for idx, t in enumerate(paras_text):
+            single_dom = DocumentDOM()
+            single_dom.raw_paragraphs.append(Paragraph(id=f"pu_{idx}", text=t, runs=[Run(text=t)], style_name="Normal"))
+            # 1 paragraph => pre-batch skipped (len(_lt_eligible) > 1 condition is False)
+            _, single_results, _ = self.engine.process_document(single_dom, dry_run=True)
+            results_unbatched.extend(single_results)
+
+        # Compare rule_id, original, and corrected across all results
+        batched_signatures = [(r.rule_id, r.original, r.corrected) for r in results_batched]
+        unbatched_signatures = [(r.rule_id, r.original, r.corrected) for r in results_unbatched]
+
+        assert batched_signatures == unbatched_signatures

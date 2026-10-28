@@ -2,6 +2,7 @@ import os
 import re
 import json
 import uuid
+import copy
 import logging
 import threading
 from typing import List, Tuple, Optional, Dict, Any, Set
@@ -280,6 +281,75 @@ class LanguageEngine:
 
         # Phase 3: Consistency Report
         consistency_report = self.consistency_checker.check(dom)
+
+        # ── Optimization: Pre-batch LanguageTool check across all paragraphs ──
+        # Instead of each handler independently calling language_tool.check() for
+        # every paragraph (N calls × ~2s each), we join all eligible paragraph
+        # texts with a unique separator, perform ONE check(), then distribute the
+        # offset-mapped results back into each para._lt_matches_cache.
+        # Both GeneralSpellChecker and GrammarHandler will then hit the cache and
+        # skip their individual LT calls entirely.
+        if self.language_tool:
+            _PARA_SEP = "\n\n\x00\n\n"  # 5-char separator that LT won't analyse
+            _SEP_LEN = len(_PARA_SEP)
+
+            # Identify paragraphs eligible for LT processing (mirror the skip
+            # conditions used in the per-paragraph loop below).
+            _lt_eligible: List[Tuple[int, "Paragraph", str]] = []
+            for _pi, _para in enumerate(dom.raw_paragraphs):
+                if _para.runs and all(
+                    r.is_protected or r.is_quote or r.is_url or r.is_citation
+                    for r in _para.runs if r.text.strip()
+                ):
+                    continue
+                if not _para.text.strip():
+                    continue
+                if _para.text.strip().startswith("<Auth>"):
+                    continue
+                _lt_eligible.append((_pi, _para, _para.text))
+
+            if len(_lt_eligible) > 1:
+                # Build joined text and track each paragraph's start offset
+                _parts: List[str] = []
+                _offsets: List[int] = []
+                _cursor = 0
+                for _, _, _pt in _lt_eligible:
+                    _offsets.append(_cursor)
+                    _parts.append(_pt)
+                    _cursor += len(_pt) + _SEP_LEN
+                _joined = _PARA_SEP.join(_parts)
+
+                try:
+                    _all_matches = self.language_tool.check(_joined)
+
+                    # Pre-record global offsets before any mutation so that
+                    # distributing matches to multiple paragraphs is safe.
+                    _global_offsets: List[Tuple[int, int]] = [
+                        (_m.offset, _m.offset + _m.error_length)
+                        for _m in _all_matches
+                    ]
+
+                    # Distribute matches back to each paragraph by offset range
+                    for _idx, (_pi, _para, _pt) in enumerate(_lt_eligible):
+                        _p_start = _offsets[_idx]
+                        _p_end = _p_start + len(_pt)
+                        _para_matches = []
+                        for _mi, _m in enumerate(_all_matches):
+                            _m_global_start, _m_global_end = _global_offsets[_mi]
+                            # Match must fall fully within this paragraph's slice
+                            if _m_global_start >= _p_start and _m_global_end <= _p_end:
+                                proxy = copy.copy(_m)
+                                proxy.offset = _m_global_start - _p_start
+                                _para_matches.append(proxy)
+                        # Populate cache so GeneralSpellChecker/GrammarHandler skip their own calls
+                        _para._lt_matches_cache = (_pt, _para_matches)
+                    logger.debug(
+                        "Pre-batched LT check: %d paragraphs joined, %d total matches",
+                        len(_lt_eligible), len(_all_matches),
+                    )
+                except Exception as _e:
+                    logger.debug("Pre-batch LT check failed (will fall back to per-para): %s", _e)
+        # ─────────────────────────────────────────────────────────────────────
 
         # 3. Apply handlers to every paragraph in raw_paragraphs
         for para_index, para in enumerate(dom.raw_paragraphs):
