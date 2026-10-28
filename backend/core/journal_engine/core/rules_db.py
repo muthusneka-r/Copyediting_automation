@@ -1,6 +1,10 @@
 import os
 import json
+import re
+import copy
 from typing import Dict, Any
+
+_PROFILE_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 def get_configs_dir() -> str:
@@ -23,9 +27,18 @@ def get_configs_dir() -> str:
 
 
 class ProfileDB:
+    @classmethod
+    def clear_cache(cls):
+        """Clears in-memory profile cache."""
+        _PROFILE_CACHE.clear()
+
     @staticmethod
     def load_profile(profile_name: str) -> Dict[str, Any]:
         """Loads a publisher profile JSON configuration."""
+        cache_key = (profile_name or "").strip().lower()
+        if cache_key in _PROFILE_CACHE:
+            return copy.deepcopy(_PROFILE_CACHE[cache_key])
+
         configs_dir = os.path.join(get_configs_dir(), "profiles")
         
         # Support common display names and aliases for supported profiles
@@ -88,7 +101,9 @@ class ProfileDB:
                 for k, v in data.items():
                     if k != "extends":
                         merged[k] = v
+                _PROFILE_CACHE[cache_key] = copy.deepcopy(merged)
                 return merged
+            _PROFILE_CACHE[cache_key] = copy.deepcopy(data)
             return data
             
         except Exception as e:
@@ -101,6 +116,7 @@ class ProfileDB:
     @staticmethod
     def save_profile(profile_name: str, profile_data: Dict[str, Any]) -> bool:
         """Saves or updates a publisher profile configuration."""
+        _PROFILE_CACHE.clear()
         configs_dir = os.path.join(get_configs_dir(), "profiles")
         os.makedirs(configs_dir, exist_ok=True)
         profile_path = os.path.join(configs_dir, profile_name)

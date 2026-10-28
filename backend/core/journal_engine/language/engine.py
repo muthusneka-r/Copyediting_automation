@@ -14,6 +14,20 @@ from .context import ContextScanner
 from .consistency import ConsistencyChecker
 from .handlers import SpellingHandler, GrammarHandler, GeneralSpellChecker, GeminiLLMHandler
 
+_JSON_CONFIG_CACHE: Dict[str, dict] = {}
+
+_STRUCTURAL_MASK_PATTERNS = [
+    re.compile(r'\{rpmetadata-[^}]*\}'),    # Custom metadata tags
+    re.compile(r'[a-zA-Z]*\\[a-zA-Z]+'),    # LaTeX-style math commands (e.g. \phi, S\phi)
+]
+
+
+def _mask_structural_and_math_tokens(text: str) -> str:
+    """Mask structural and LaTeX math tokens with spaces of equal length."""
+    for pat in _STRUCTURAL_MASK_PATTERNS:
+        text = pat.sub(lambda m: " " * len(m.group(0)), text)
+    return text
+
 
 class ThreadSafeLanguageTool:
     """Thread-safe proxy around a shared language_tool_python.LanguageTool instance."""
@@ -182,9 +196,13 @@ class LanguageEngine:
 
     def _load_json(self, filename: str) -> dict:
         path = os.path.join(self.config_dir, filename)
+        if path in _JSON_CONFIG_CACHE:
+            return copy.deepcopy(_JSON_CONFIG_CACHE[path])
         if os.path.exists(path):
             with open(path, 'r', encoding='utf-8') as f:
-                return json.load(f)
+                data = json.load(f)
+                _JSON_CONFIG_CACHE[path] = copy.deepcopy(data)
+                return copy.deepcopy(data)
         return {}
 
     def _safe_text_for_para(self, para: Paragraph) -> Optional[str]:
@@ -306,7 +324,8 @@ class LanguageEngine:
                     continue
                 if _para.text.strip().startswith("<Auth>"):
                     continue
-                _lt_eligible.append((_pi, _para, _para.text))
+                _pt = _mask_structural_and_math_tokens(_para.text)
+                _lt_eligible.append((_pi, _para, _pt))
 
             if len(_lt_eligible) > 1:
                 # Build joined text and track each paragraph's start offset
@@ -372,18 +391,11 @@ class LanguageEngine:
             if para.text.strip().startswith("<Auth>"):
                 continue
 
-            current_text = para.text
-
             # ── PROTECT STRUCTURAL & MATH TOKENS ─────────────────────────────────
             # Mask out {rpmetadata-Start}, LaTeX like S\phi, d\Omega etc.
             # We replace them with spaces of the same length so character offsets
             # remain perfectly aligned for any genuine issues found elsewhere in the paragraph.
-            mask_patterns = [
-                r'\{rpmetadata-[^}]*\}',    # Custom metadata tags
-                r'[a-zA-Z]*\\[a-zA-Z]+',    # LaTeX-style math commands (e.g. \phi, S\phi)
-            ]
-            for pat in mask_patterns:
-                current_text = re.sub(pat, lambda m: " " * len(m.group(0)), current_text)
+            current_text = _mask_structural_and_math_tokens(para.text)
             # ─────────────────────────────────────────────────────────────────────
 
             para_results = []
