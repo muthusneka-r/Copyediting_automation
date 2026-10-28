@@ -876,13 +876,25 @@ Office.onReady(function(info) {
 });
 
 // ── Loading Overlay ───────────────────────────────────────
-function showLoader(msg) {
+function showLoader(msg, subtext) {
     var overlay = document.getElementById('loading-overlay');
     var txt     = document.getElementById('loader-text');
+    var sub     = document.getElementById('loader-subtext') || (overlay ? overlay.querySelector('.loader-subtext') : null);
     if (txt) txt.textContent = msg || 'Analyzing document…';
+    if (sub) {
+        if (subtext !== undefined) {
+            sub.textContent = subtext;
+            sub.style.display = subtext ? '' : 'none';
+        } else {
+            sub.textContent = 'Please wait while findings are evaluated…';
+            sub.style.display = '';
+        }
+    }
     if (overlay) overlay.style.display = 'flex';
     var btn = document.getElementById('btn-analyze');
     if (btn) btn.disabled = true;
+    var btnSel = document.getElementById('btn-analyze-selection');
+    if (btnSel) btnSel.disabled = true;
 }
 
 function hideLoader() {
@@ -890,6 +902,8 @@ function hideLoader() {
     if (overlay) overlay.style.display = 'none';
     var btn = document.getElementById('btn-analyze');
     if (btn) btn.disabled = false;
+    var btnSel = document.getElementById('btn-analyze-selection');
+    if (btnSel) btnSel.disabled = false;
 }
 
 // ── Language ─────────────────────────────────────────────
@@ -1218,7 +1232,7 @@ async function analyzeEntireDocument() {
     var verifiedBatchIssues = [];
     var seenVerifiedKeys = new Set();
 
-    showLoader('Analyzing batches (' + standardName + ')…');
+    showLoader('Analyzing batches (' + standardName + ')…', 'Evaluating batch 1 of ' + batches.length + '…');
     setStatus('Analyzing batch 1 of ' + batches.length + ' (' + standardName + ')…');
     updateBatchProgress(1, batches.length, standardName);
 
@@ -1236,6 +1250,7 @@ async function analyzeEntireDocument() {
             }
 
             updateBatchProgress(b.batchNumber, batches.length, standardName);
+            showLoader('Analyzing batches (' + standardName + ')…', 'Evaluating batch ' + b.batchNumber + ' of ' + batches.length + '…');
             setStatus('Analyzing batch ' + b.batchNumber + ' of ' + batches.length + ' (' + standardName + ')…');
 
             var batchPayload = {
@@ -1377,7 +1392,7 @@ async function analyzeEntireDocument() {
 
 // ── Analyze Selection ────────────────────────────────────
 async function analyzeSelection() {
-    showLoader('Reading selected text…');
+    showLoader('Reading selected text…', 'Reading selection range from Word…');
     setStatus('Reading selected text…');
 
     var selectedParasData = [];
@@ -1389,6 +1404,8 @@ async function analyzeSelection() {
 
             var bodyParagraphs = null;
             if (!cachedDocument || !cachedDocument.paragraphsData || cachedDocument.paragraphsData.length === 0) {
+                showLoader('Mapping document…', 'Indexing document paragraphs for location mapping…');
+                setStatus('Indexing document paragraphs…');
                 bodyParagraphs = context.document.body.paragraphs;
                 bodyParagraphs.load('text');
             }
@@ -1459,7 +1476,7 @@ async function analyzeSelection() {
     var standardName = getStandardDisplayName(currentProfile);
     var sessionId = getOrCreateSessionId();
 
-    showLoader('Analyzing selection (' + standardName + ')…');
+    showLoader('Analyzing selection (' + standardName + ')…', 'Evaluating style rules and language checks…');
     setStatus('Analyzing selection (' + standardName + ')…');
 
     try {
@@ -1519,6 +1536,8 @@ async function analyzeSelection() {
 
         var rawParas = selectedParasData.map(function(p) { return p.cleanText; });
         var analyzedIndices = selectedParasData.map(function(p) { return p.globalIndex; });
+        showLoader('Preparing findings…', 'Reconciling issue cards and in-document highlights…');
+        setStatus('Preparing findings…');
         canonicalIssueStore.addOrUpdateSelection(verifiedSelectionIssues, analyzedIndices, rawParas);
         syncIssuesFromStore();
 
