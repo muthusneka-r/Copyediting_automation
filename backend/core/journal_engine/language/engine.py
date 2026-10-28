@@ -3,7 +3,8 @@ import re
 import json
 import uuid
 import logging
-from typing import List, Tuple, Optional, Dict, Any
+import threading
+from typing import List, Tuple, Optional, Dict, Any, Set
 
 logger = logging.getLogger(__name__)
 from journal_engine.dom import DocumentDOM, Paragraph
@@ -11,6 +12,93 @@ from journal_engine.rules.engine import RuleResult
 from .context import ContextScanner
 from .consistency import ConsistencyChecker
 from .handlers import SpellingHandler, GrammarHandler, GeneralSpellChecker, GeminiLLMHandler
+
+
+class ThreadSafeLanguageTool:
+    """Thread-safe proxy around a shared language_tool_python.LanguageTool instance."""
+    def __init__(self, tool: Any, lock: threading.Lock, lang_code: str):
+        self._tool = tool
+        self._lock = lock
+        self.lang_code = lang_code
+
+    def check(self, text: str) -> List[Any]:
+        with self._lock:
+            return self._tool.check(text)
+
+    def close(self):
+        # Do not terminate shared process at request teardown
+        pass
+
+    def __getattr__(self, name: str):
+        return getattr(self._tool, name)
+
+
+class LanguageToolRegistry:
+    """
+    Process-local, thread-safe registry for LanguageTool clients.
+    Reuses initialized Java LanguageTool instances across requests to eliminate
+    process initialization overhead on warm serverless and local runs.
+    """
+    _registry_lock = threading.RLock()
+    _instances: Dict[str, Any] = {}
+    _instance_locks: Dict[str, threading.Lock] = {}
+    _failed_languages: Set[str] = set()
+
+    @classmethod
+    def normalize_lang_code(cls, target_language: str) -> str:
+        tl = (target_language or "").lower().strip().replace("_", "-")
+        tokens = set(re.findall(r'[a-z]+', tl))
+        if any(tok in tokens for tok in ("au", "australia", "australian", "macquarie")):
+            return "en-AU"
+        elif any(tok in tokens for tok in ("uk", "gb", "oxford", "british")):
+            return "en-GB"
+        elif any(tok in tokens for tok in ("ca", "canada", "canadian")):
+            return "en-CA"
+        elif any(tok in tokens for tok in ("nz", "newzealand")) or "new zealand" in tl:
+            return "en-NZ"
+        elif any(tok in tokens for tok in ("za", "southafrica")) or "south africa" in tl:
+            return "en-ZA"
+        return "en-US"
+
+    @classmethod
+    def get_tool(cls, target_language: str) -> Optional[ThreadSafeLanguageTool]:
+        """
+        Lazily initialize or return an existing shared LanguageTool instance
+        wrapped in a thread-safe proxy.
+        """
+        lang_code = cls.normalize_lang_code(target_language)
+        with cls._registry_lock:
+            if lang_code in cls._failed_languages:
+                return None
+            if lang_code not in cls._instances:
+                try:
+                    import language_tool_python
+                    logger.info("Initializing process-local LanguageTool instance for %s", lang_code)
+                    raw_tool = language_tool_python.LanguageTool(lang_code)
+                    cls._instances[lang_code] = raw_tool
+                    cls._instance_locks[lang_code] = threading.Lock()
+                except Exception as e:
+                    logger.warning("Failed to initialize LanguageTool for %s: %s", lang_code, e)
+                    cls._failed_languages.add(lang_code)
+                    return None
+
+            raw_tool = cls._instances[lang_code]
+            lock = cls._instance_locks[lang_code]
+            return ThreadSafeLanguageTool(raw_tool, lock, lang_code)
+
+    @classmethod
+    def clear(cls):
+        """Clean up and close all instances (for testing/teardown)."""
+        with cls._registry_lock:
+            for raw_tool in cls._instances.values():
+                try:
+                    raw_tool.close()
+                except Exception:
+                    pass
+            cls._instances.clear()
+            cls._instance_locks.clear()
+            cls._failed_languages.clear()
+
 
 class LanguageEngine:
     def __init__(
@@ -56,21 +144,8 @@ class LanguageEngine:
         else:
             print("[LanguageEngine] Gemini API state: NOT CONFIGURED (no key provided)")
 
-        # Initialize LanguageTool once at the LanguageEngine level and share with handlers
-        self.language_tool = None
-        try:
-            import language_tool_python
-            tl = self.target_language.lower()
-            if "uk" in tl or "gb" in tl or "oxford" in tl:
-                lang_code = "en-GB"
-            elif "au" in tl or "macquarie" in tl:
-                lang_code = "en-AU"
-            else:
-                lang_code = "en-US"
-            self.language_tool = language_tool_python.LanguageTool(lang_code)
-        except Exception as e:
-            logger.debug("Failed to initialize LanguageTool in LanguageEngine: %s", e)
-            self.language_tool = None
+        # Reuse or lazily initialize thread-safe LanguageTool client from registry
+        self.language_tool = LanguageToolRegistry.get_tool(self.target_language)
 
         # Initialize handlers — order matters:
         # 1. SpellingHandler  : UK/US variant corrections + suffix rules + vocabulary

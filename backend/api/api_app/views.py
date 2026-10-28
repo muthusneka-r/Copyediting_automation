@@ -656,9 +656,25 @@ def analyze_text(request):
         meta_val = MetadataValidator()
         dom.front_matter, _ = meta_val.validate(dom.front_matter)
 
+        # Determine whether front-matter evaluation is applicable to this selection
+        selection_has_front_matter = False
+        if is_selection:
+            if global_indices is not None and len(global_indices) > 0:
+                has_first_para = (0 in global_indices)
+                has_fm_para = any(
+                    getattr(p, "is_title", False) or getattr(p, "is_author", False)
+                    or getattr(p, "is_abstract", False) or getattr(p, "is_keyword", False)
+                    for p in dom.raw_paragraphs
+                )
+                selection_has_front_matter = has_first_para or has_fm_para
+            else:
+                # If no position metadata provided, preserve backwards compatibility for tests
+                selection_has_front_matter = True
+
         doc_dom = None
-        if is_selection and full_text:
-            full_paragraphs = re.split(r"\r\n|\r|\n", full_text)
+        if is_selection and full_text and selection_has_front_matter:
+            # Front matter is located within the initial document section (cap at 30 paragraphs)
+            full_paragraphs = re.split(r"\r\n|\r|\n", full_text)[:30]
             doc_dom = DocumentDOM()
             for fi, fp_text in enumerate(full_paragraphs):
                 doc_dom.raw_paragraphs.append(Paragraph(
