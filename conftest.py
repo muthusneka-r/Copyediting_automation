@@ -20,8 +20,10 @@ for p in [core_dir, api_dir, backend_dir, os.path.join(root_dir, "src")]:
 
 os.environ.setdefault("CONFIGS_DIR", configs_dir)
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "journal_api.settings")
-# Ensure tests run against an isolated test database, preserving the primary db.sqlite3
-os.environ["SQLITE_DB_PATH"] = os.path.join(backend_dir, "test_db.sqlite3")
+# Ensure tests run against an isolated test database, preserving the development MySQL database and primary db.sqlite3
+test_sqlite_path = os.path.join(backend_dir, "test_db.sqlite3").replace("\\", "/")
+os.environ["SQLITE_DB_PATH"] = test_sqlite_path
+os.environ["DATABASE_URL"] = f"sqlite:///{test_sqlite_path}"
 
 import pytest
 

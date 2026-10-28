@@ -66,7 +66,7 @@ class AnalysisTracker:
                 doc.save(update_fields=["file_fingerprint", "metadata", "updated_at"])
             return doc
         except Exception as e:
-            logger.debug("Database not available for get_or_create_document: %s", e)
+            logger.warning("Database persistence unavailable for get_or_create_document: %s", e)
             return None
 
     @classmethod

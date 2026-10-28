@@ -88,12 +88,20 @@ if database_url:
         try:
             import pymysql
             pymysql.install_as_MySQLdb()
-        except ImportError:
+            from django.db.backends.mysql.features import DatabaseFeatures
+            DatabaseFeatures.minimum_database_version = property(
+                lambda self: (10, 4) if self.connection.mysql_is_mariadb else (8, 0, 11)
+            )
+            DatabaseFeatures.can_return_columns_from_insert = property(
+                lambda self: False if (self.connection.mysql_is_mariadb and self.connection.mysql_version < (10, 5)) else self.connection.mysql_is_mariadb
+            )
+        except (ImportError, Exception):
             pass
 
         query_params = parse_qs(parsed_url.query)
         db_options: dict[str, Any] = {
             "charset": "utf8mb4",
+            "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
         }
         ssl_list = query_params.get("ssl") or query_params.get("ssl_mode") or query_params.get("ssl-mode")
         if ssl_list:
