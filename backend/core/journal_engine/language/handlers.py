@@ -845,6 +845,26 @@ class GeneralSpellChecker(BaseHandler):
         word_pattern = re.compile(r'\b[a-zA-Z]{4,}\b|\b[tT]eh\b|\b[aA]dn\b')
 
 
+        # Batch check paragraph text via LanguageTool once if active regional variant
+        lt_batch_checked = False
+        lt_spelling_spans = []
+        if self.language_tool and (self.is_au or self.is_uk or self.is_oxford):
+            try:
+                cached = getattr(para, "_lt_matches_cache", None) if para is not None else None
+                if cached is not None and cached[0] == text:
+                    all_matches = cached[1]
+                else:
+                    all_matches = self.language_tool.check(text)
+                    if para is not None:
+                        para._lt_matches_cache = (text, all_matches)
+                lt_batch_checked = True
+                for match in all_matches:
+                    r_id = match.rule_id.upper()
+                    if "SPELL" in r_id or "MORFOLOGIK" in r_id or "HUNSPELL" in r_id:
+                        lt_spelling_spans.append((match.offset, match.offset + match.error_length))
+            except Exception as e:
+                logger.debug("LanguageTool batch check failed: %s", e)
+
         words_to_check: List[str] = []
         for m in word_pattern.finditer(text):
             if _span_is_protected(m.start(), m.end(), protected_spans):
@@ -868,7 +888,28 @@ class GeneralSpellChecker(BaseHandler):
             if self.language_tool and (self.is_au or self.is_uk or self.is_oxford):
                 if w in self._lt_valid_words:
                     continue
-                if w not in self._lt_invalid_words:
+                if w in self._lt_invalid_words:
+                    words_to_check.append(word_raw)
+                    continue
+
+                if lt_batch_checked:
+                    # Check whether this token overlaps any spelling error reported by LanguageTool
+                    m_start, m_end = m.start(), m.end()
+                    has_spelling_error = any(
+                        max(m_start, sp_start) < min(m_end, sp_end)
+                        for sp_start, sp_end in lt_spelling_spans
+                    )
+                    if not has_spelling_error:
+                        self._lt_valid_words.add(w)
+                        if self.checker:
+                            self.checker.word_frequency.load_words([w])
+                        continue
+                    else:
+                        self._lt_invalid_words.add(w)
+                        words_to_check.append(word_raw)
+                        continue
+                else:
+                    # Fallback single-word check if batch check failed
                     try:
                         lt_matches = [
                             match for match in self.language_tool.check(clean_raw)
@@ -1107,7 +1148,13 @@ class GrammarHandler(BaseHandler):
 
         results: List[RuleResult] = []
         try:
-            matches = self.tool.check(text)
+            cached = getattr(para, "_lt_matches_cache", None) if para is not None else None
+            if cached is not None and cached[0] == text:
+                matches = cached[1]
+            else:
+                matches = self.tool.check(text)
+                if para is not None:
+                    para._lt_matches_cache = (text, matches)
             new_text = text
             protected_spans = _build_protected_spans(para)
 
