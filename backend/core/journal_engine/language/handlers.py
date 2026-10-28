@@ -408,11 +408,7 @@ class SpellingHandler(BaseHandler):
         # Build a quick set of known source words for suffix-rule exclusion
         self._known_sources: Set[str] = set(k.lower() for k in self.mappings)
 
-        try:
-            from spellchecker import SpellChecker
-            self.spell_checker = SpellChecker(language="en")
-        except ImportError:
-            self.spell_checker = None
+        self.spell_checker = None
 
     def _make_result(self, original: str, corrected: str, rule_id: str = "LANG_SPELLING", char_start: int = -1, char_end: int = -1) -> RuleResult:
         return RuleResult(
@@ -548,6 +544,7 @@ class SpellingHandler(BaseHandler):
 # Regex to detect mixed-case / CamelCase / PascalCase proper nouns or technical names
 # e.g., UniSC, TensorFlow, OpenAI, PubMed, BioMed, SciPy, PyTorch, LaTeX, LeCun, McDowell
 MIXED_CASE_PATTERN = re.compile(r'\b[A-Z][a-z]+[A-Z][a-zA-Z]*\b|\b[a-z]+[A-Z][a-zA-Z]*\b|\b(?:Mc|Mac|De|Le|Van|Von)[A-Z][a-zA-Z]*\b')
+WORD_TOKEN_PATTERN = re.compile(r'\b[a-zA-Z]{4,}\b|\b[tT]eh\b|\b[aA]dn\b')
 
 
 def _is_sentence_initial(text: str, start: int) -> bool:
@@ -774,8 +771,15 @@ class GeneralSpellChecker(BaseHandler):
         self.classification_cache: Dict[str, Dict[str, Any]] = {}
         lang_code = "en"
         try:
-            from spellchecker import SpellChecker
-            self.checker = SpellChecker(language=lang_code, distance=1)
+            base_checker = _get_spell_checker()
+            if base_checker:
+                import copy
+                self.checker = copy.copy(base_checker)
+                self.checker._word_frequency = copy.copy(base_checker._word_frequency)
+                self.checker._word_frequency._dictionary = base_checker._word_frequency._dictionary.copy()
+            else:
+                from spellchecker import SpellChecker
+                self.checker = SpellChecker(language=lang_code, distance=1)
 
             regional_words: List[str] = []
             if spelling_config:
@@ -842,16 +846,13 @@ class GeneralSpellChecker(BaseHandler):
         results: List[RuleResult] = []
         new_text = text
 
-        word_pattern = re.compile(r'\b[a-zA-Z]{4,}\b|\b[tT]eh\b|\b[aA]dn\b')
-
-
         # Batch check paragraph text via LanguageTool once if active regional variant
         lt_batch_checked = False
         lt_spelling_spans = []
         if self.language_tool and (self.is_au or self.is_uk or self.is_oxford):
             try:
                 cached = getattr(para, "_lt_matches_cache", None) if para is not None else None
-                if cached is not None and cached[0] == text:
+                if cached is not None and (cached[0] == text or (para is not None and cached[0] == para.text)):
                     all_matches = cached[1]
                 else:
                     all_matches = self.language_tool.check(text)
@@ -866,7 +867,9 @@ class GeneralSpellChecker(BaseHandler):
                 logger.debug("LanguageTool batch check failed: %s", e)
 
         words_to_check: List[str] = []
-        for m in word_pattern.finditer(text):
+        new_words_to_load: Set[str] = set()
+
+        for m in WORD_TOKEN_PATTERN.finditer(text):
             if _span_is_protected(m.start(), m.end(), protected_spans):
                 continue
             word_raw = m.group(0)
@@ -901,8 +904,8 @@ class GeneralSpellChecker(BaseHandler):
                     )
                     if not has_spelling_error:
                         self._lt_valid_words.add(w)
-                        if self.checker:
-                            self.checker.word_frequency.load_words([w])
+                        if self.checker and w not in self.checker:
+                            new_words_to_load.add(w)
                         continue
                     else:
                         self._lt_invalid_words.add(w)
@@ -917,8 +920,8 @@ class GeneralSpellChecker(BaseHandler):
                         ]
                         if not lt_matches:
                             self._lt_valid_words.add(w)
-                            if self.checker:
-                                self.checker.word_frequency.load_words([w])
+                            if self.checker and w not in self.checker:
+                                new_words_to_load.add(w)
                             continue
                         else:
                             self._lt_invalid_words.add(w)
@@ -927,12 +930,18 @@ class GeneralSpellChecker(BaseHandler):
 
             words_to_check.append(word_raw)
 
+        if new_words_to_load and self.checker:
+            try:
+                self.checker.word_frequency.load_words(list(new_words_to_load))
+            except Exception as e:
+                logger.debug("Failed to load batched valid words into checker: %s", e)
+
         if not words_to_check:
             return text, []
 
         misspelled = self.checker.unknown(words_to_check)
 
-        for m in word_pattern.finditer(text):
+        for m in WORD_TOKEN_PATTERN.finditer(text):
             if _span_is_protected(m.start(), m.end(), protected_spans):
                 continue
             word = m.group(0)
@@ -979,7 +988,7 @@ class GeneralSpellChecker(BaseHandler):
             if cls_data:
                 if cls_data.get("is_proper_noun"):
                     self.document_proper_nouns.add(w_lower)
-                    if self.checker:
+                    if self.checker and w_lower not in self.checker:
                         self.checker.word_frequency.load_words([w_lower])
                     continue
                 elif cls_data.get("is_genuine_typo"):
@@ -1025,7 +1034,7 @@ class GeneralSpellChecker(BaseHandler):
                 # Regional variant protection: under AU, UK, or Oxford profiles, never replace an AU/UK spelling with a US spelling as a typo
                 if is_regional_variant_pair(w_lower, correction, self.spelling_config):
                     if self.is_au or self.is_uk or self.is_oxford:
-                        if self.checker:
+                        if self.checker and w_lower not in self.checker:
                             self.checker.word_frequency.load_words([w_lower])
                         continue
 
@@ -1161,7 +1170,7 @@ class GrammarHandler(BaseHandler):
         results: List[RuleResult] = []
         try:
             cached = getattr(para, "_lt_matches_cache", None) if para is not None else None
-            if cached is not None and cached[0] == text:
+            if cached is not None and (cached[0] == text or (para is not None and cached[0] == para.text)):
                 matches = cached[1]
             else:
                 matches = self.tool.check(text)

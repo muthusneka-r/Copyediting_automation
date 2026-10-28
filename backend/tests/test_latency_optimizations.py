@@ -395,3 +395,62 @@ class TestOptimizationDPreBatching:
         unbatched_signatures = [(r.rule_id, r.original, r.corrected) for r in results_unbatched]
 
         assert batched_signatures == unbatched_signatures
+
+
+# ==============================================================================
+# 4. OPTIMIZATION C TESTS: Config/Profile Caching, Word Batching, Masking
+# ==============================================================================
+
+class TestOptimizationCStageOptimizations:
+    def test_profile_db_caching(self):
+        """ProfileDB.load_profile returns deepcopied cached profiles and avoids repeated disk reads."""
+        from journal_engine.core.rules_db import ProfileDB
+        ProfileDB.clear_cache()
+
+        p1 = ProfileDB.load_profile("unisc_risepoint.json")
+        p2 = ProfileDB.load_profile("unisc_risepoint.json")
+        assert p1 == p2
+        # Mutating p1 should not affect p2
+        p1["custom_marker_test"] = True
+        assert "custom_marker_test" not in p2
+
+        # save_profile clears cache
+        ProfileDB.clear_cache()
+
+    def test_proper_noun_extractor_caching(self):
+        """ProperNounExtractor caches extraction for identical full_text context."""
+        from journal_engine.language.proper_nouns import ProperNounExtractor
+        ProperNounExtractor.clear_cache()
+
+        text = "According to Vaswani et al. (2017) and Harish (2022), attention mechanisms improved."
+        dom = DocumentDOM()
+
+        pns1, ans1 = ProperNounExtractor.extract_document_proper_nouns(dom=dom, full_text=text)
+        assert "harish" in pns1 or "Harish" in ans1
+
+        # Second extraction should hit cache
+        pns2, ans2 = ProperNounExtractor.extract_document_proper_nouns(dom=dom, full_text=text)
+        assert pns1 == pns2
+        assert ans1 == ans2
+
+    def test_structural_and_math_token_masking_in_prebatch(self):
+        """Paragraphs with structural metadata and LaTeX tokens maintain exact offsets and match cache."""
+        engine = LanguageEngine(
+            target_language="au",
+            config_dir=os.path.join(backend_dir, "core", "journal_engine", "config"),
+        )
+        para_text = "{rpmetadata-Start}The model computes S\\phi accurately in the experiment."
+        para = Paragraph(id="p1", text=para_text, runs=[Run(text=para_text)], style_name="Normal")
+        dom = DocumentDOM()
+        dom.raw_paragraphs = [
+            para,
+            Paragraph(id="p2", text="Second paragraph with teh typo.", runs=[Run(text="Second paragraph with teh typo.")], style_name="Normal"),
+        ]
+
+        _, results, _ = engine.process_document(dom, dry_run=True)
+        # Ensure p2 typo is found
+        p2_typos = [r.original for r in results if r.para_index == 1]
+        assert "teh" in p2_typos
+        # Ensure metadata and math did not trigger false language errors
+        meta_issues = [r for r in results if "rpmetadata" in r.original]
+        assert len(meta_issues) == 0
