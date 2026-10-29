@@ -135,7 +135,9 @@ if database_url:
         }
     elif scheme == "sqlite":
         sqlite_name = parsed_url.path or ":memory:"
-        if sqlite_name.startswith("/") and len(sqlite_name) > 2 and sqlite_name[2] == ":":
+        if sqlite_name in ("/:memory:", "/memory:"):
+            sqlite_name = ":memory:"
+        elif sqlite_name.startswith("/") and len(sqlite_name) > 2 and sqlite_name[2] == ":":
             sqlite_name = sqlite_name.lstrip("/")
         DATABASES = {
             "default": {

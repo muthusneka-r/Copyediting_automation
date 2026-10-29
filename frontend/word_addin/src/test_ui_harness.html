@@ -186,6 +186,15 @@
             }
         }
 
+        async function select605WordSelection() {
+            if (!mockBodyParagraphs || mockBodyParagraphs.length < 50) {
+                await load7004WordManuscript();
+            }
+            currentSelectedIndices = [30, 31, 32, 33, 34, 35, 36];
+            updateSelectionUI("Selection: ~605 Words (Paras 30-36, 7 body paragraphs in manuscript)");
+            logTest("Selected 605 words across 7 paragraphs (indices 30-36).");
+        }
+
         window.checkMidRunDocFingerprint = function() {
             var cleanTexts = [];
             for (var i = 0; i < mockBodyParagraphs.length; i++) {
@@ -216,6 +225,7 @@
         <button id="btn-edit-doc" class="test-btn" onclick="simulateDocumentEdit()">4. Edit Document</button>
         <button id="btn-load-multi" class="test-btn" onclick="loadMultiBatchDocument()">5. Load Multi-Batch (35 Paras)</button>
         <button id="btn-load-7004" class="test-btn" onclick="load7004WordManuscript()">6. Load 7,004-Word Manuscript (130 Paras)</button>
+        <button id="btn-select-605" class="test-btn" onclick="select605WordSelection()">7. Select 605 Words (Paras 30-36)</button>
         <div id="selection-status"><strong>Active Range:</strong> Selection A: P[1] containing (UNESCO, 2020)</div>
         <div id="ui-test-results">Test harness ready.</div>
     </div>
@@ -226,7 +236,7 @@
             <div class="spinner-aura"></div>
             <div class="spinner"></div>
             <p class="loader-text" id="loader-text">Analyzing document…</p>
-            <span class="loader-subtext">Evaluating rules & reference validation</span>
+            <span class="loader-subtext" id="loader-subtext">Evaluating rules & reference validation</span>
         </div>
     </div>
 

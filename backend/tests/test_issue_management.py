@@ -337,8 +337,10 @@ class PythonCanonicalIssueStore:
         is_unisc = "unisc" in (self.profile or "").lower()
         keys_to_delete = []
         for key, iss in list(self.issues.items()):
+            r_id = iss.get("rule_id", "")
+            is_space_rule = r_id in ("SPACING_MULTIPLE", "MULTIPLE_SPACES", "LANG_GRAMMAR_CONSECUTIVE_SPACES", "LANG_GRAMMAR_WHITESPACE_RULE", "CONSECUTIVE_SPACES", "WHITESPACE_RULE") or "_CONSECUTIVE_SPACES" in r_id or "_WHITESPACE_RULE" in r_id
             if key not in doc_keys:
-                if is_unisc and iss.get("rule_id") == "SPACING_MULTIPLE":
+                if is_unisc and is_space_rule:
                     keys_to_delete.append(key)
                 elif iss.get("status") == "pending_validation" or iss.get("validation_outcome") == "pending_document_validation":
                     iss["status"] = "confirmed_missing"
@@ -348,7 +350,7 @@ class PythonCanonicalIssueStore:
                     iss["status"] = "resolved"
                     iss["resolved"] = True
                     iss["resolved_by"] = "full_doc_clean"
-            elif is_unisc and iss.get("rule_id") == "SPACING_MULTIPLE":
+            elif is_unisc and is_space_rule:
                 keys_to_delete.append(key)
 
         for k in keys_to_delete:
