@@ -214,3 +214,45 @@ class TestGeminiHandlerBoundedExecution:
         last_call = handler.timing_stats["call_details"][-1]
         assert last_call["error_category"] == "MaxCallsReached"
         assert last_call["used_fallback"] is True
+
+    def test_quota_distinguishes_daily_from_transient_rpm(self):
+        from journal_engine.language.handlers import _inspect_error_quota_info, _is_non_retryable_error
+
+        class MockError(Exception):
+            def __init__(self, details):
+                self.code = 429
+                self.details = details
+                super().__init__("429 RESOURCE_EXHAUSTED")
+
+        # Case 1: Transient RPM rate limit with retryDelay=4s
+        rpm_details = {
+            "error": {
+                "code": 429,
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "4s"}
+                ]
+            }
+        }
+        rpm_err = MockError(rpm_details)
+        info_rpm = _inspect_error_quota_info(rpm_err)
+        assert info_rpm["is_daily_or_billing_exhausted"] is False
+        assert info_rpm["is_transient_rate_limit"] is True
+        # retry_delay 4s > 2s budget, so marked non-retryable within this single call budget
+        assert _is_non_retryable_error(rpm_err) is True
+
+        # Case 2: Daily exhaustion with retryDelay=68519s
+        daily_details = {
+            "error": {
+                "code": 429,
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "68519s"}
+                ]
+            }
+        }
+        daily_err = MockError(daily_details)
+        info_daily = _inspect_error_quota_info(daily_err)
+        assert info_daily["is_daily_or_billing_exhausted"] is True
+        assert info_daily["is_transient_rate_limit"] is False
+        assert _is_non_retryable_error(daily_err) is True

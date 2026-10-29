@@ -1294,6 +1294,7 @@ def _inspect_error_quota_info(e: Exception) -> Dict[str, Any]:
         "quota_id": None,
         "retry_delay": None,
         "is_daily_or_billing_exhausted": False,
+        "is_transient_rate_limit": False,
     }
     raw_details = getattr(e, "details", None)
     if isinstance(raw_details, dict):
@@ -1327,13 +1328,29 @@ def _inspect_error_quota_info(e: Exception) -> Dict[str, Any]:
         if retry_hdr and not info["retry_delay"]:
             info["retry_delay"] = f"{retry_hdr}s"
 
+    delay_sec = None
+    if info.get("retry_delay"):
+        try:
+            delay_sec = float(str(info["retry_delay"]).rstrip("s"))
+        except (ValueError, TypeError):
+            pass
+
+    quota_limit_str = str(info.get("quota_limit") or "").lower()
     msg = str(getattr(e, "message", e)).lower()
     err_str = str(e).lower()
-    if any(k in msg or k in err_str for k in ("exceeded your current quota", "check your plan and billing", "quota exceeded")):
+
+    if "perday" in quota_limit_str or "day" in quota_limit_str:
+        info["is_daily_or_billing_exhausted"] = True
+    elif "perminute" in quota_limit_str or "minute" in quota_limit_str:
+        info["is_transient_rate_limit"] = True
+    elif delay_sec is not None:
+        if delay_sec > 60.0:
+            info["is_daily_or_billing_exhausted"] = True
+        else:
+            info["is_transient_rate_limit"] = True
+    elif any(k in msg or k in err_str for k in ("exceeded your current quota", "check your plan and billing", "quota exceeded")):
         info["is_daily_or_billing_exhausted"] = True
     elif info.get("reason") == "QUOTA_EXCEEDED":
-        info["is_daily_or_billing_exhausted"] = True
-    elif info.get("quota_limit") and "day" in str(info.get("quota_limit")).lower():
         info["is_daily_or_billing_exhausted"] = True
 
     return info
