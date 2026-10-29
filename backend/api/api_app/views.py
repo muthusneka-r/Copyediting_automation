@@ -164,6 +164,28 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
     all_results = rule_results + lang_results
     all_results = deduplicate_issues(all_results)
 
+    is_unisc_profile = (
+        "unisc" in config_name.lower()
+        or "risepoint" in config_name.lower()
+        or (profile_data.get("publisher") or "").lower() == "unisc risepoint"
+        or (profile_data.get("journal_name") or "").lower() == "unisc / risepoint"
+        or (profile_data.get("document_type") or "").lower() == "courseware"
+    )
+    if is_unisc_profile:
+        unisc_excluded_spacing_rules = {
+            "SPACING_MULTIPLE",
+            "MULTIPLE_SPACES",
+            "LANG_GRAMMAR_CONSECUTIVE_SPACES",
+            "LANG_GRAMMAR_WHITESPACE_RULE",
+            "CONSECUTIVE_SPACES",
+            "WHITESPACE_RULE",
+        }
+        all_results = [
+            r for r in all_results
+            if r.rule_id not in unisc_excluded_spacing_rules
+            and not any(r.rule_id.endswith(suff) for suff in ("_CONSECUTIVE_SPACES", "_WHITESPACE_RULE"))
+        ]
+
     # 7. Scientific
     sci_val = ScientificValidator()
     sci_errors = sci_val.validate(dom)
@@ -365,6 +387,7 @@ def _serialize_results(all_results) -> list:
 def _resolve_profile_config(name: str | None = None) -> str:
     alias_map = {
         "jsd": "jsd.json",
+        "jsd.json": "jsd.json",
         "journal_of_surgical_dermatology": "jsd.json",
         "journal of surgical dermatology": "jsd.json",
         "journal of surgical dermatology (jsd)": "jsd.json",
@@ -373,13 +396,25 @@ def _resolve_profile_config(name: str | None = None) -> str:
         "jesd": "sage_india.json",
         "sage_india": "sage_india.json",
         "sage india": "sage_india.json",
+        "sage_india.json": "sage_india.json",
         "si": "sage_india.json",
         "unisc": "unisc_risepoint.json",
+        "unisc.json": "unisc_risepoint.json",
         "unisc_risepoint": "unisc_risepoint.json",
+        "unisc_risepoint.json": "unisc_risepoint.json",
+        "unisc risepoint": "unisc_risepoint.json",
+        "unisc / risepoint": "unisc_risepoint.json",
+        "unisc risepoint core style guide": "unisc_risepoint.json",
+        "unisc risepoint core style guide.json": "unisc_risepoint.json",
+        "unisc_risepoint_core_style_guide": "unisc_risepoint.json",
+        "unisc_risepoint_core_style_guide.json": "unisc_risepoint.json",
     }
     clean = (name or "").strip().lower()
     if clean in alias_map:
         return alias_map[clean]
+    norm = re.sub(r"[\s\-_/]+", " ", clean).strip()
+    if norm.startswith("unisc") or "risepoint" in norm:
+        return "unisc_risepoint.json"
     if clean and not clean.endswith(".json"):
         return f"{clean}.json"
     return clean or "sage_india.json"
@@ -656,9 +691,25 @@ def analyze_text(request):
         meta_val = MetadataValidator()
         dom.front_matter, _ = meta_val.validate(dom.front_matter)
 
+        # Determine whether front-matter evaluation is applicable to this selection
+        selection_has_front_matter = False
+        if is_selection:
+            if global_indices is not None and len(global_indices) > 0:
+                has_first_para = (0 in global_indices)
+                has_fm_para = any(
+                    getattr(p, "is_title", False) or getattr(p, "is_author", False)
+                    or getattr(p, "is_abstract", False) or getattr(p, "is_keyword", False)
+                    for p in dom.raw_paragraphs
+                )
+                selection_has_front_matter = has_first_para or has_fm_para
+            else:
+                # If no position metadata provided, preserve backwards compatibility for tests
+                selection_has_front_matter = True
+
         doc_dom = None
-        if is_selection and full_text:
-            full_paragraphs = re.split(r"\r\n|\r|\n", full_text)
+        if is_selection and full_text and selection_has_front_matter:
+            # Front matter is located within the initial document section (cap at 30 paragraphs)
+            full_paragraphs = re.split(r"\r\n|\r|\n", full_text)[:30]
             doc_dom = DocumentDOM()
             for fi, fp_text in enumerate(full_paragraphs):
                 doc_dom.raw_paragraphs.append(Paragraph(
@@ -1069,6 +1120,28 @@ def analyze_text(request):
                             present_keys.add((c_p_idx, c_raw, c_start))
             except Exception as e:
                 logger.debug("Failed reconciling session citations in output: %s", e)
+
+        is_unisc_profile = (
+            "unisc" in config_name.lower()
+            or "risepoint" in config_name.lower()
+            or (profile_data.get("publisher") or "").lower() == "unisc risepoint"
+            or (profile_data.get("journal_name") or "").lower() == "unisc / risepoint"
+            or (profile_data.get("document_type") or "").lower() == "courseware"
+        )
+        if is_unisc_profile:
+            unisc_excluded_spacing_rules = {
+                "SPACING_MULTIPLE",
+                "MULTIPLE_SPACES",
+                "LANG_GRAMMAR_CONSECUTIVE_SPACES",
+                "LANG_GRAMMAR_WHITESPACE_RULE",
+                "CONSECUTIVE_SPACES",
+                "WHITESPACE_RULE",
+            }
+            output = [
+                it for it in output
+                if it.get("rule_id") not in unisc_excluded_spacing_rules
+                and not any(it.get("rule_id", "").endswith(suff) for suff in ("_CONSECUTIVE_SPACES", "_WHITESPACE_RULE"))
+            ]
 
         return Response(output)
 
