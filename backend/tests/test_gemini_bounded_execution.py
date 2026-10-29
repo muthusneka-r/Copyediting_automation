@@ -7,9 +7,13 @@ from journal_engine.gemini_config import (
     DEFAULT_GEMINI_REQUEST_TIMEOUT_MS,
     DEFAULT_GEMINI_TOTAL_BUDGET_MS,
     DEFAULT_GEMINI_THINKING_LEVEL,
+    DEFAULT_MAX_GEMINI_CALLS_PER_REQUEST,
+    DEFAULT_GEMINI_MAX_RETRIES,
     get_gemini_request_timeout_ms,
     get_gemini_total_budget_ms,
     get_gemini_thinking_level,
+    get_max_gemini_calls_per_request,
+    get_gemini_max_retries,
 )
 from journal_engine.language.handlers import GeminiLLMHandler
 
@@ -23,6 +27,10 @@ class TestGeminiBoundedConfig:
         assert get_gemini_request_timeout_ms() == 10000
         assert get_gemini_total_budget_ms() == 25000
         assert get_gemini_thinking_level() == "low"
+        assert DEFAULT_MAX_GEMINI_CALLS_PER_REQUEST == 3
+        assert DEFAULT_GEMINI_MAX_RETRIES == 1
+        assert get_max_gemini_calls_per_request() == 3
+        assert get_gemini_max_retries() == 1
 
     def test_env_var_overrides(self, monkeypatch):
         monkeypatch.setenv("GEMINI_REQUEST_TIMEOUT_MS", "8000")
@@ -190,3 +198,19 @@ class TestGeminiHandlerBoundedExecution:
         summary = handler.get_timing_summary()
         assert summary["failed"] == 1
         assert summary["retried"] == 0
+
+    def test_max_calls_cap_enforcement(self):
+        handler = GeminiLLMHandler(
+            target_language="en-GB",
+            api_key="test_api_key_mock",
+        )
+        handler.max_calls_per_request = 3
+        handler.timing_stats["total_gemini_calls"] = 2
+        assert handler._has_budget_remaining("test_stage") is True
+
+        handler.timing_stats["total_gemini_calls"] = 3
+        assert handler._has_budget_remaining("test_stage") is False
+
+        last_call = handler.timing_stats["call_details"][-1]
+        assert last_call["error_category"] == "MaxCallsReached"
+        assert last_call["used_fallback"] is True

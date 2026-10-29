@@ -22,6 +22,12 @@ DEFAULT_GEMINI_TOTAL_BUDGET_MS: int = 25000
 # Reasoning effort level passed to ThinkingConfig for gemini-3.8-flash ("low", "medium", "high").
 DEFAULT_GEMINI_THINKING_LEVEL: str = "low"
 
+# Maximum remote Gemini API calls allowed per single /analyze request (prevents Free Tier 15 RPM exhaustion).
+DEFAULT_MAX_GEMINI_CALLS_PER_REQUEST: int = 3
+
+# Default maximum attempt count per Gemini operation (1 = single attempt, no retry; 2 = at most 1 retry).
+DEFAULT_GEMINI_MAX_RETRIES: int = 1
+
 
 def get_gemini_model() -> str:
     """
@@ -76,3 +82,33 @@ def get_gemini_thinking_level() -> str:
     if env_val in ("low", "medium", "high"):
         return env_val
     return DEFAULT_GEMINI_THINKING_LEVEL
+
+
+def get_max_gemini_calls_per_request() -> int:
+    """
+    Returns the maximum number of remote Gemini calls permitted per /analyze request.
+
+    Reads from ``MAX_GEMINI_CALLS_PER_REQUEST`` environment variable,
+    falling back to :data:`DEFAULT_MAX_GEMINI_CALLS_PER_REQUEST`.
+    """
+    env_val = os.getenv("MAX_GEMINI_CALLS_PER_REQUEST", "").strip()
+    if env_val.isdigit():
+        val = int(env_val)
+        if val > 0:
+            return val
+    return DEFAULT_MAX_GEMINI_CALLS_PER_REQUEST
+
+
+def get_gemini_max_retries() -> int:
+    """
+    Returns the maximum attempt count for Gemini operations.
+
+    Reads from ``GEMINI_MAX_RETRIES`` environment variable,
+    falling back to :data:`DEFAULT_GEMINI_MAX_RETRIES`.
+    """
+    env_val = os.getenv("GEMINI_MAX_RETRIES", "").strip()
+    if env_val.isdigit():
+        val = int(env_val)
+        if val > 0:
+            return val
+    return DEFAULT_GEMINI_MAX_RETRIES

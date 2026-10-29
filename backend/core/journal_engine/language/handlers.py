@@ -977,13 +977,14 @@ class GeneralSpellChecker(BaseHandler):
             # 2. Check Gemini classification cache or query if available
             cls_data = self.classification_cache.get(w_lower)
             if not cls_data and self.llm_handler and hasattr(self.llm_handler, "classify_proper_nouns_batch") and word[0].isupper():
-                ctx_snippet = text[max(0, m.start() - 40):min(len(text), m.end() + 40)]
-                try:
-                    new_cls = self.llm_handler.classify_proper_nouns_batch([{"word": word, "context": ctx_snippet}])
-                    self.classification_cache.update(new_cls)
-                    cls_data = self.classification_cache.get(w_lower)
-                except Exception as e:
-                    logger.debug("On-demand proper noun classification failed: %s", e)
+                if hasattr(self.llm_handler, "_has_budget_remaining") and self.llm_handler._has_budget_remaining("proper_nouns_ondemand", min_needed_ms=2000.0):
+                    ctx_snippet = text[max(0, m.start() - 40):min(len(text), m.end() + 40)]
+                    try:
+                        new_cls = self.llm_handler.classify_proper_nouns_batch([{"word": word, "context": ctx_snippet}])
+                        self.classification_cache.update(new_cls)
+                        cls_data = self.classification_cache.get(w_lower)
+                    except Exception as e:
+                        logger.debug("On-demand proper noun classification failed: %s", e)
 
             if cls_data:
                 if cls_data.get("is_proper_noun"):
@@ -1263,6 +1264,8 @@ from journal_engine.gemini_config import (  # noqa: F401
     get_gemini_request_timeout_ms,
     get_gemini_total_budget_ms,
     get_gemini_thinking_level,
+    get_max_gemini_calls_per_request,
+    get_gemini_max_retries,
 )
 
 
@@ -1386,6 +1389,8 @@ class GeminiLLMHandler(BaseHandler):
         self.request_timeout_ms = get_gemini_request_timeout_ms()
         self.total_budget_ms = get_gemini_total_budget_ms()
         self.thinking_level = get_gemini_thinking_level()
+        self.max_calls_per_request = get_max_gemini_calls_per_request()
+        self.max_retries = get_gemini_max_retries()
         self.timing_stats: Dict[str, Any] = {
             "total_gemini_api_wait_ms": 0.0,
             "total_gemini_sleep_ms": 0.0,
@@ -1475,6 +1480,23 @@ class GeminiLLMHandler(BaseHandler):
         If budget is exhausted, records a timing entry with outcome='FAILED' and error_category='BudgetExceeded',
         and returns False so callers immediately invoke their deterministic fallback.
         """
+        if self.timing_stats.get("total_gemini_calls", 0) >= getattr(self, "max_calls_per_request", 3):
+            logger.info(
+                "[GEMINI_TIMING] Max Gemini calls reached (%d/%d). Skipping stage %s to protect Free Tier quota.",
+                self.timing_stats.get("total_gemini_calls", 0), getattr(self, "max_calls_per_request", 3), stage
+            )
+            self._record_gemini_timing(
+                stage=stage,
+                model=self.model_name,
+                api_wait_ms=0.0,
+                local_ms=0.0,
+                sleep_ms=0.0,
+                outcome="FAILED",
+                error_category="MaxCallsReached",
+                used_fallback=True,
+            )
+            return False
+
         spent_ms = (
             self.timing_stats.get("total_gemini_api_wait_ms", 0.0)
             + self.timing_stats.get("total_gemini_sleep_ms", 0.0)
@@ -1959,7 +1981,7 @@ Output Format: JSON array of objects only:
   }}
 ]
 """
-            max_retries = 2
+            max_retries = getattr(self, "max_retries", 1)
             for attempt in range(max_retries):
                 if not self._has_budget_remaining("proper_nouns", min_needed_ms=2000.0):
                     break
@@ -2838,7 +2860,7 @@ If no changes are needed, omit that paragraph from the output.
 Input JSON:
 {json.dumps(prompt_data, indent=2)}
 """
-            max_retries = 3
+            max_retries = getattr(self, "max_retries", 1)
             batch_success = False
             for attempt in range(max_retries):
                 if not self._has_budget_remaining("apply_batch", min_needed_ms=3000.0):
