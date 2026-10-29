@@ -13,6 +13,15 @@ import os
 # Update this constant when certifying a new model for production.
 DEFAULT_GEMINI_MODEL: str = "gemini-3.8-flash"
 
+# Per-request HTTP timeout in milliseconds passed to google-genai Client http_options.
+DEFAULT_GEMINI_REQUEST_TIMEOUT_MS: int = 10000
+
+# Global accumulated Gemini budget per /analyze request in milliseconds.
+DEFAULT_GEMINI_TOTAL_BUDGET_MS: int = 25000
+
+# Reasoning effort level passed to ThinkingConfig for gemini-3.8-flash ("low", "medium", "high").
+DEFAULT_GEMINI_THINKING_LEVEL: str = "low"
+
 
 def get_gemini_model() -> str:
     """
@@ -24,3 +33,46 @@ def get_gemini_model() -> str:
     """
     env_model = os.getenv("GEMINI_MODEL", "").strip()
     return env_model if env_model else DEFAULT_GEMINI_MODEL
+
+
+def get_gemini_request_timeout_ms() -> int:
+    """
+    Returns the per-call HTTP timeout in milliseconds.
+
+    Reads from ``GEMINI_REQUEST_TIMEOUT_MS`` environment variable,
+    falling back to :data:`DEFAULT_GEMINI_REQUEST_TIMEOUT_MS`.
+    """
+    env_val = os.getenv("GEMINI_REQUEST_TIMEOUT_MS", "").strip()
+    if env_val.isdigit():
+        val = int(env_val)
+        if val > 0:
+            return val
+    return DEFAULT_GEMINI_REQUEST_TIMEOUT_MS
+
+
+def get_gemini_total_budget_ms() -> int:
+    """
+    Returns the total Gemini execution budget in milliseconds per analysis request.
+
+    Reads from ``GEMINI_TOTAL_BUDGET_MS`` environment variable,
+    falling back to :data:`DEFAULT_GEMINI_TOTAL_BUDGET_MS`.
+    """
+    env_val = os.getenv("GEMINI_TOTAL_BUDGET_MS", "").strip()
+    if env_val.isdigit():
+        val = int(env_val)
+        if val > 0:
+            return val
+    return DEFAULT_GEMINI_TOTAL_BUDGET_MS
+
+
+def get_gemini_thinking_level() -> str:
+    """
+    Returns the reasoning effort level string for ThinkingConfig.
+
+    Reads from ``GEMINI_THINKING_LEVEL`` environment variable ("low", "medium", "high"),
+    falling back to :data:`DEFAULT_GEMINI_THINKING_LEVEL`.
+    """
+    env_val = os.getenv("GEMINI_THINKING_LEVEL", "").strip().lower()
+    if env_val in ("low", "medium", "high"):
+        return env_val
+    return DEFAULT_GEMINI_THINKING_LEVEL

@@ -1,0 +1,135 @@
+import os
+from unittest.mock import MagicMock, patch
+import httpx
+import pytest
+
+from journal_engine.gemini_config import (
+    DEFAULT_GEMINI_REQUEST_TIMEOUT_MS,
+    DEFAULT_GEMINI_TOTAL_BUDGET_MS,
+    DEFAULT_GEMINI_THINKING_LEVEL,
+    get_gemini_request_timeout_ms,
+    get_gemini_total_budget_ms,
+    get_gemini_thinking_level,
+)
+from journal_engine.language.handlers import GeminiLLMHandler
+
+
+class TestGeminiBoundedConfig:
+    def test_default_config_values(self):
+        assert DEFAULT_GEMINI_REQUEST_TIMEOUT_MS == 10000
+        assert DEFAULT_GEMINI_TOTAL_BUDGET_MS == 25000
+        assert DEFAULT_GEMINI_THINKING_LEVEL == "low"
+
+        assert get_gemini_request_timeout_ms() == 10000
+        assert get_gemini_total_budget_ms() == 25000
+        assert get_gemini_thinking_level() == "low"
+
+    def test_env_var_overrides(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_REQUEST_TIMEOUT_MS", "8000")
+        monkeypatch.setenv("GEMINI_TOTAL_BUDGET_MS", "20000")
+        monkeypatch.setenv("GEMINI_THINKING_LEVEL", "medium")
+
+        assert get_gemini_request_timeout_ms() == 8000
+        assert get_gemini_total_budget_ms() == 20000
+        assert get_gemini_thinking_level() == "medium"
+
+    def test_invalid_env_var_fallbacks(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_REQUEST_TIMEOUT_MS", "-50")
+        monkeypatch.setenv("GEMINI_TOTAL_BUDGET_MS", "not_a_number")
+        monkeypatch.setenv("GEMINI_THINKING_LEVEL", "ultra_extreme")
+
+        assert get_gemini_request_timeout_ms() == DEFAULT_GEMINI_REQUEST_TIMEOUT_MS
+        assert get_gemini_total_budget_ms() == DEFAULT_GEMINI_TOTAL_BUDGET_MS
+        assert get_gemini_thinking_level() == DEFAULT_GEMINI_THINKING_LEVEL
+
+
+class TestGeminiHandlerBoundedExecution:
+    def test_handler_initializes_with_bounded_options(self):
+        handler = GeminiLLMHandler(
+            target_language="en-GB",
+            api_key="test_api_key_mock",
+        )
+        assert handler.request_timeout_ms == 10000
+        assert handler.total_budget_ms == 25000
+        assert handler.thinking_level == "low"
+        if handler.client is not None:
+            assert handler.client._api_client._http_options.timeout == 10000
+
+    def test_build_generate_content_config_sets_thinking_low(self):
+        handler = GeminiLLMHandler(
+            target_language="en-GB",
+            api_key="test_api_key_mock",
+        )
+        cfg = handler._build_generate_content_config(response_mime_type="application/json")
+        assert cfg is not None
+        assert cfg.response_mime_type == "application/json"
+        assert cfg.thinking_config is not None
+        assert str(cfg.thinking_config.thinking_level).upper() in ("LOW", "THINKINGLEVEL.LOW")
+
+    def test_budget_remaining_enforcement(self):
+        handler = GeminiLLMHandler(
+            target_language="en-GB",
+            api_key="test_api_key_mock",
+        )
+        handler.total_budget_ms = 10000
+        assert handler._has_budget_remaining("test_stage", min_needed_ms=2000) is True
+
+        # Simulate elapsed time reaching 9,000ms
+        handler.timing_stats["total_gemini_api_wait_ms"] = 9000.0
+        # Now 9000 + 2000 = 11000 > 10000 -> False
+        assert handler._has_budget_remaining("test_stage", min_needed_ms=2000) is False
+
+        # Check that it recorded BudgetExceeded failure in timing stats
+        summary = handler.get_timing_summary()
+        assert summary["failed"] >= 1
+        last_call = handler.timing_stats["call_details"][-1]
+        assert last_call["error_category"] == "BudgetExceeded"
+        assert last_call["used_fallback"] is True
+
+    def test_semantic_variant_timeout_fails_fast_to_manual_review(self):
+        handler = GeminiLLMHandler(
+            target_language="en-GB",
+            api_key="test_api_key_mock",
+        )
+        handler.client = MagicMock()
+        handler.client.models.generate_content.side_effect = httpx.ReadTimeout("Read timed out after 10000ms")
+
+        result = handler.validate_semantic_variant("cheque", "check", "The bank cheque cleared.")
+        assert result["decision"] == "MANUAL_REVIEW"
+        assert "[API_FAILURE]" in result["reason"]
+
+        summary = handler.get_timing_summary()
+        assert summary["failed"] == 1
+        last_call = handler.timing_stats["call_details"][-1]
+        assert last_call["error_category"] == "TimeoutException"
+        assert last_call["used_fallback"] is True
+
+    def test_apply_batch_timeout_fails_fast_without_retrying(self):
+        handler = GeminiLLMHandler(
+            target_language="en-GB",
+            api_key="test_api_key_mock",
+        )
+        handler.client = MagicMock()
+        handler.client.models.generate_content.side_effect = httpx.ReadTimeout("Read timed out after 10000ms")
+
+        para_mock = MagicMock()
+        para_mock.id = "p1"
+        para_mock.text = "This is a sample sentence."
+        run_mock = MagicMock()
+        run_mock.text = "This is a sample sentence."
+        run_mock.is_protected = False
+        run_mock.is_quote = False
+        run_mock.is_url = False
+        run_mock.is_citation = False
+        para_mock.runs = [run_mock]
+
+        with patch("time.sleep") as mock_sleep:
+            # apply_batch should fail attempt 1 and break immediately on Timeout without sleeping
+            results = handler.apply_batch([para_mock])
+            assert mock_sleep.call_count == 0
+
+        summary = handler.get_timing_summary()
+        assert summary["failed"] == 1
+        last_call = handler.timing_stats["call_details"][-1]
+        assert last_call["error_category"] == "TimeoutException"
+        assert last_call["used_fallback"] is True

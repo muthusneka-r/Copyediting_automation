@@ -1257,7 +1257,13 @@ class GrammarHandler(BaseHandler):
 
 # Import from the shared lightweight config module so that Django settings.py
 # and models.py can use it without pulling in the full language-engine stack.
-from journal_engine.gemini_config import DEFAULT_GEMINI_MODEL, get_gemini_model  # noqa: F401
+from journal_engine.gemini_config import (  # noqa: F401
+    DEFAULT_GEMINI_MODEL,
+    get_gemini_model,
+    get_gemini_request_timeout_ms,
+    get_gemini_total_budget_ms,
+    get_gemini_thinking_level,
+)
 
 
 
@@ -1306,6 +1312,9 @@ class GeminiLLMHandler(BaseHandler):
         self.model_name = (model_name or "").strip() or get_gemini_model()
         self.condition_version = condition_version
         self.is_si_jsd = self.profile.get("publisher") in ("JSD Journal", "Sage India")
+        self.request_timeout_ms = get_gemini_request_timeout_ms()
+        self.total_budget_ms = get_gemini_total_budget_ms()
+        self.thinking_level = get_gemini_thinking_level()
         self.timing_stats: Dict[str, Any] = {
             "total_gemini_api_wait_ms": 0.0,
             "total_gemini_sleep_ms": 0.0,
@@ -1318,7 +1327,13 @@ class GeminiLLMHandler(BaseHandler):
         }
         if genai and bool((self.api_key or "").strip()):
             try:
-                self.client = genai.Client(api_key=self.api_key)
+                http_options = None
+                if genai_types and hasattr(genai_types, "HttpOptions"):
+                    http_options = genai_types.HttpOptions(timeout=self.request_timeout_ms)
+                if http_options:
+                    self.client = genai.Client(api_key=self.api_key, http_options=http_options)
+                else:
+                    self.client = genai.Client(api_key=self.api_key)
             except Exception as e:
                 logger.error("Failed to initialize Gemini client: %s", e)
         elif not genai:
@@ -1383,6 +1398,51 @@ class GeminiLLMHandler(BaseHandler):
             "retried": self.timing_stats["calls_retried"],
         }
 
+    def _has_budget_remaining(self, stage: str = "unknown", min_needed_ms: float = 2000.0) -> bool:
+        """
+        Check whether accumulated Gemini time (API wait + sleep) is within self.total_budget_ms.
+        If budget is exhausted, records a timing entry with outcome='FAILED' and error_category='BudgetExceeded',
+        and returns False so callers immediately invoke their deterministic fallback.
+        """
+        spent_ms = (
+            self.timing_stats.get("total_gemini_api_wait_ms", 0.0)
+            + self.timing_stats.get("total_gemini_sleep_ms", 0.0)
+        )
+        if spent_ms + min_needed_ms > self.total_budget_ms:
+            logger.warning(
+                "[GEMINI_TIMING] Gemini budget exceeded (spent=%.1fms, budget=%.1fms, needed=%.1fms). Skipping stage %s.",
+                spent_ms, self.total_budget_ms, min_needed_ms, stage
+            )
+            self._record_gemini_timing(
+                stage=stage,
+                model=self.model_name,
+                api_wait_ms=0.0,
+                local_ms=0.0,
+                sleep_ms=0.0,
+                outcome="FAILED",
+                error_category="BudgetExceeded",
+                used_fallback=True,
+            )
+            return False
+        return True
+
+    def _build_generate_content_config(self, response_mime_type: Optional[str] = "application/json") -> Any:
+        """
+        Constructs GenerateContentConfig with thinking_config set to thinking_level='low'
+        (or configured level) for gemini-3.8-flash, and response_mime_type.
+        """
+        if not genai_types:
+            return None
+        cfg_kwargs: Dict[str, Any] = {}
+        if response_mime_type:
+            cfg_kwargs["response_mime_type"] = response_mime_type
+        if hasattr(genai_types, "ThinkingConfig") and self.thinking_level:
+            try:
+                cfg_kwargs["thinking_config"] = genai_types.ThinkingConfig(thinking_level=self.thinking_level)
+            except Exception as e:
+                logger.debug("Could not initialize ThinkingConfig: %s", e)
+        return genai_types.GenerateContentConfig(**cfg_kwargs)
+
     def validate_semantic_variant(self, word: str, target_variant: str, context_sentence: str) -> Dict[str, Any]:
         """
         Query Gemini to disambiguate semantic spelling pairs.
@@ -1395,6 +1455,13 @@ class GeminiLLMHandler(BaseHandler):
                 "decision": "MANUAL_REVIEW",
                 "confidence": 0,
                 "reason": "[API_FAILURE] Gemini client not initialised (no API key provided)."
+            }
+
+        if not self._has_budget_remaining("semantic_variant"):
+            return {
+                "decision": "MANUAL_REVIEW",
+                "confidence": 0,
+                "reason": "[API_FAILURE] Gemini request skipped: total budget exceeded."
             }
 
         _MODEL = self.model_name
@@ -1441,12 +1508,11 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
 
         _t_api = time.perf_counter()
         try:
+            config = self._build_generate_content_config(response_mime_type="application/json")
             response = self.client.models.generate_content(
                 model=_MODEL,
                 contents=prompt,
-                config=genai_types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                )
+                config=config,
             )
             api_wait_ms = (time.perf_counter() - _t_api) * 1000
             _t_local = time.perf_counter()
@@ -1495,11 +1561,13 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
             error_class = e.__class__.__name__
             status_code = getattr(e, "code", "N/A")
             api_message = _sanitize_error_message(getattr(e, "message", str(e)), getattr(self, "api_key", None))
+            is_timeout = "Timeout" in error_class or "timed out" in api_message.lower()
+            err_category = "TimeoutException" if is_timeout else error_class
             self._record_gemini_timing(
                 stage="semantic_variant", model=_MODEL,
                 api_wait_ms=api_wait_ms, local_ms=0.0,
                 sleep_ms=0.0, outcome="FAILED", http_status=status_code,
-                error_category=error_class, used_fallback=True
+                error_category=err_category, used_fallback=True
             )
             logger.warning(
                 "Gemini semantic validation failed [%s] HTTP=%s model=%s key_set=%s: %s (api_wait_ms=%.1f)",
@@ -1547,6 +1615,15 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
                 "confidence": 0.0,
                 "evidence": None,
                 "reason": "[API_FAILURE] Gemini client not initialised (no API key provided)."
+            }
+
+        if not self._has_budget_remaining("citation_matching"):
+            return {
+                "decision": "NO_MATCH",
+                "matched_index": None,
+                "confidence": 0.0,
+                "evidence": None,
+                "reason": "Gemini budget exceeded"
             }
 
         _MODEL = self.model_name
@@ -1620,12 +1697,11 @@ JSON FORMAT ONLY:
 """
         _t_api = time.perf_counter()
         try:
+            config = self._build_generate_content_config(response_mime_type="application/json")
             response = self.client.models.generate_content(
                 model=_MODEL,
                 contents=prompt,
-                config=genai_types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                )
+                config=config,
             )
             api_wait_ms = (time.perf_counter() - _t_api) * 1000
             _t_local = time.perf_counter()
@@ -1675,11 +1751,13 @@ JSON FORMAT ONLY:
             error_class = e.__class__.__name__
             status_code = getattr(e, "code", "N/A")
             api_message = _sanitize_error_message(getattr(e, "message", str(e)), getattr(self, "api_key", None))
+            is_timeout = "Timeout" in error_class or "timed out" in api_message.lower()
+            err_category = "TimeoutException" if is_timeout else error_class
             self._record_gemini_timing(
                 stage="citation_matching", model=_MODEL,
                 api_wait_ms=api_wait_ms, local_ms=0.0,
                 sleep_ms=0.0, outcome="FAILED", http_status=status_code,
-                error_category=error_class, used_fallback=True
+                error_category=err_category, used_fallback=True
             )
             logger.warning(
                 "Gemini citation matching failed [%s] HTTP=%s model=%s: %s (api_wait_ms=%.1f)",
@@ -1804,14 +1882,15 @@ Output Format: JSON array of objects only:
 """
             max_retries = 2
             for attempt in range(max_retries):
+                if not self._has_budget_remaining("proper_nouns", min_needed_ms=2000.0):
+                    break
                 _t_api = time.perf_counter()
                 try:
+                    config = self._build_generate_content_config(response_mime_type="application/json")
                     response = self.client.models.generate_content(
                         model=_MODEL,
                         contents=prompt,
-                        config=genai_types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                        )
+                        config=config,
                     )
                     api_wait_ms = (time.perf_counter() - _t_api) * 1000
                     _t_local = time.perf_counter()
@@ -1869,13 +1948,15 @@ Output Format: JSON array of objects only:
                     status_code = getattr(e, "code", "N/A")
                     api_message = _sanitize_error_message(getattr(e, "message", str(e)), getattr(self, "api_key", None))
                     is_non_retry = _is_non_retryable_error(e)
-                    sleep_ms = 500.0 if (not is_non_retry and attempt < max_retries - 1) else 0.0
+                    is_timeout = "Timeout" in error_class or "timed out" in api_message.lower()
+                    err_category = "TimeoutException" if is_timeout else error_class
+                    sleep_ms = 500.0 if (not is_non_retry and not is_timeout and attempt < max_retries - 1) else 0.0
                     self._record_gemini_timing(
                         stage="proper_nouns", model=_MODEL,
                         attempt=attempt + 1, max_retries=max_retries,
                         api_wait_ms=api_wait_ms, local_ms=0.0,
                         sleep_ms=sleep_ms, outcome="FAILED",
-                        http_status=status_code, error_category=error_class,
+                        http_status=status_code, error_category=err_category,
                         used_fallback=True
                     )
                     logger.warning(
@@ -1886,7 +1967,11 @@ Output Format: JSON array of objects only:
                         logger.warning("Gemini proper noun classification non-retryable; disabling Gemini client.")
                         self.client = None
                         break
+                    if is_timeout:
+                        break
                     if attempt < max_retries - 1:
+                        if not self._has_budget_remaining("proper_nouns", min_needed_ms=2500.0):
+                            break
                         time.sleep(0.5)
                     else:
                         break
@@ -2677,14 +2762,15 @@ Input JSON:
             max_retries = 3
             batch_success = False
             for attempt in range(max_retries):
+                if not self._has_budget_remaining("apply_batch", min_needed_ms=3000.0):
+                    break
                 _t_api = time.perf_counter()
                 try:
+                    config = self._build_generate_content_config(response_mime_type="application/json")
                     response = self.client.models.generate_content(
                         model=self.model_name,
                         contents=prompt,
-                        config=genai_types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                        )
+                        config=config,
                     )
                     api_wait_ms = (time.perf_counter() - _t_api) * 1000
                     _t_local = time.perf_counter()
@@ -2800,13 +2886,15 @@ Input JSON:
                     status_code = getattr(e, "code", "N/A")
                     api_message = _sanitize_error_message(getattr(e, "message", str(e)), getattr(self, "api_key", None))
                     is_non_retry = _is_non_retryable_error(e)
-                    sleep_ms = 500.0 if (not is_non_retry and attempt < max_retries - 1) else 0.0
+                    is_timeout = "Timeout" in error_class or "timed out" in api_message.lower()
+                    err_category = "TimeoutException" if is_timeout else error_class
+                    sleep_ms = 500.0 if (not is_non_retry and not is_timeout and attempt < max_retries - 1) else 0.0
                     self._record_gemini_timing(
                         stage="apply_batch", model=self.model_name,
                         batch_index=i, attempt=attempt + 1, max_retries=max_retries,
                         api_wait_ms=api_wait_ms, local_ms=0.0,
                         sleep_ms=sleep_ms, outcome="FAILED",
-                        http_status=status_code, error_category=error_class,
+                        http_status=status_code, error_category=err_category,
                         used_fallback=True
                     )
                     logger.warning(
@@ -2818,7 +2906,11 @@ Input JSON:
                         logger.warning("Gemini error is non-retryable; disabling Gemini handler for this run.")
                         self.client = None
                         break
+                    if is_timeout:
+                        break
                     if attempt < max_retries - 1:
+                        if not self._has_budget_remaining("apply_batch", min_needed_ms=3000.0):
+                            break
                         time.sleep(0.5)
                     else:
                         logger.error(
