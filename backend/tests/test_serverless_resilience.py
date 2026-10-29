@@ -154,3 +154,102 @@ def test_serverless_no_java_large_selection_fast():
         assert resp.status_code == 200
         assert dur < 8.0, f"Analysis without Java should be fast (took {dur:.2f}s)"
         assert len(resp.data) > 0
+
+
+def test_continuous_paragraphs_no_false_uppercase_sentence_start():
+    """Verify that continuous Word paragraphs (without internal hard line breaks) do not trigger false UPPERCASE_SENTENCE_START."""
+    continuous_para = (
+        "The relationship between physical exercise and cognitive preservation has garnered substantial attention across "
+        "neuroscience and geriatric medicine in recent decades. Emerging clinical literature indicates that sustained aerobic "
+        "conditioning enhances neuroplastic adaptation within human cortical structures, most prominently inside the hippocampal "
+        "formation. This anatomical region serves an indispensable role in memory encoding, consolidation, and spatial orientation."
+    )
+    payload = {
+        "text": continuous_para,
+        "config": "unisc_risepoint.json",
+        "target_language": "en-AU",
+        "is_selection": True,
+    }
+    req = factory.post("/analyze", payload, format="json")
+    resp = analyze_text(req)
+    assert resp.status_code == 200
+    uppercase_findings = [f for f in resp.data if "UPPERCASE_SENTENCE_START" in f.get("rule_id", "")]
+    assert len(uppercase_findings) == 0, f"Continuous paragraphs must not trigger UPPERCASE_SENTENCE_START: {uppercase_findings}"
+
+
+def test_intentional_newlines_handled_cleanly():
+    """Verify intentional newlines with lowercase line starts are handled cleanly in both serverless and full modes."""
+    multiline_text = "first line here\nsecond line without cap\nthird line lowercase"
+    
+    # 1. Without Java: must not crash and should complete cleanly
+    with unittest.mock.patch("shutil.which", return_value=None):
+        LanguageToolRegistry.clear()
+        payload = {
+            "text": multiline_text,
+            "config": "unisc_risepoint.json",
+            "target_language": "en-AU",
+            "is_selection": True,
+        }
+        req = factory.post("/analyze", payload, format="json")
+        resp = analyze_text(req)
+        assert resp.status_code == 200
+
+    # 2. With Java: detects intentional lowercase sentence start
+    LanguageToolRegistry.clear()
+    payload = {
+        "text": multiline_text,
+        "config": "unisc_risepoint.json",
+        "target_language": "en-AU",
+        "is_selection": True,
+    }
+    req = factory.post("/analyze", payload, format="json")
+    resp = analyze_text(req)
+    assert resp.status_code == 200
+    uppercase_findings = [f for f in resp.data if "UPPERCASE_SENTENCE_START" in f.get("rule_id", "")]
+    assert len(uppercase_findings) > 0, "Intentional uncapitalized lines should be flagged by LanguageTool"
+
+
+def test_unisc_serial_comma_and_spacing_preservation():
+    """Verify UniSC emits SERIAL_COMMA_UNISC for Oxford commas while suppressing SPACING_MULTIPLE."""
+    text = "We tested memory encoding, consolidation,  and spatial orientation  in cohorts."
+    with unittest.mock.patch("shutil.which", return_value=None):
+        LanguageToolRegistry.clear()
+        payload = {
+            "text": text,
+            "config": "unisc_risepoint.json",
+            "target_language": "en-AU",
+            "is_selection": True,
+        }
+        req = factory.post("/analyze", payload, format="json")
+        resp = analyze_text(req)
+        assert resp.status_code == 200
+        
+        rule_ids = {f["rule_id"] for f in resp.data}
+        assert "SERIAL_COMMA_UNISC" in rule_ids, "UniSC must emit SERIAL_COMMA_UNISC for Oxford commas"
+        assert "SPACING_MULTIPLE" not in rule_ids, "UniSC must suppress SPACING_MULTIPLE"
+
+
+def test_scientific_terms_preserved_without_java():
+    """Verify that scientific domain terms are not corrupted in serverless mode."""
+    text = (
+        "Sustained running enhances neuroplastic adaptation, regulates neurotrophin levels, "
+        "and prevents catecholaminergic surges. We observed durable upregulation and avoided "
+        "microglial overactivation while noting downregulatory cascades."
+    )
+    with unittest.mock.patch("shutil.which", return_value=None):
+        LanguageToolRegistry.clear()
+        payload = {
+            "text": text,
+            "config": "unisc_risepoint.json",
+            "target_language": "en-AU",
+            "is_selection": True,
+        }
+        req = factory.post("/analyze", payload, format="json")
+        resp = analyze_text(req)
+        assert resp.status_code == 200
+        typo_findings = [
+            f for f in resp.data
+            if "TYPO" in f.get("rule_id", "") or "SPELL" in f.get("category", "").upper()
+        ]
+        assert len(typo_findings) == 0, f"Scientific terms must not be flagged as typos without Java: {typo_findings}"
+
