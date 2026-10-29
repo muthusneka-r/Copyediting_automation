@@ -1260,6 +1260,17 @@ class GrammarHandler(BaseHandler):
 from journal_engine.gemini_config import DEFAULT_GEMINI_MODEL, get_gemini_model  # noqa: F401
 
 
+
+def _sanitize_error_message(msg: Any, key: Optional[str] = None) -> str:
+    if not msg:
+        return ""
+    clean = re.sub(r"[\r\n]+", " ", str(msg)).strip()
+    if key and str(key).strip() and str(key).strip() in clean:
+        clean = clean.replace(str(key).strip(), "[REDACTED_KEY]")
+    clean = re.sub(r"(AIza[0-9A-Za-z-_]{35})", "[REDACTED_API_KEY]", clean)
+    clean = re.sub(r"(Bearer\s+[A-Za-z0-9\-_\.]+)", "Bearer [REDACTED_TOKEN]", clean)
+    return clean[:200]
+
 def _is_non_retryable_error(e: Exception) -> bool:
     status_code = getattr(e, "code", getattr(e, "status_code", None))
     msg = str(getattr(e, "message", e)).lower()
@@ -1295,13 +1306,82 @@ class GeminiLLMHandler(BaseHandler):
         self.model_name = (model_name or "").strip() or get_gemini_model()
         self.condition_version = condition_version
         self.is_si_jsd = self.profile.get("publisher") in ("JSD Journal", "Sage India")
+        self.timing_stats: Dict[str, Any] = {
+            "total_gemini_api_wait_ms": 0.0,
+            "total_gemini_sleep_ms": 0.0,
+            "total_gemini_local_ms": 0.0,
+            "total_gemini_calls": 0,
+            "calls_succeeded": 0,
+            "calls_failed": 0,
+            "calls_retried": 0,
+            "call_details": [],
+        }
         if genai and bool((self.api_key or "").strip()):
             try:
                 self.client = genai.Client(api_key=self.api_key)
             except Exception as e:
-                print(f"Failed to initialize Gemini client: {e}")
+                logger.error("Failed to initialize Gemini client: %s", e)
         elif not genai:
-            print("google-genai not installed. GeminiLLMHandler disabled.")
+            logger.info("google-genai not installed. GeminiLLMHandler disabled.")
+
+    def _record_gemini_timing(
+        self,
+        stage: str,
+        model: str,
+        api_wait_ms: float,
+        local_ms: float = 0.0,
+        sleep_ms: float = 0.0,
+        outcome: str = "SUCCESS",
+        attempt: int = 1,
+        max_retries: int = 1,
+        batch_index: Optional[int] = None,
+        http_status: Any = None,
+        error_category: Optional[str] = None,
+        used_fallback: bool = False,
+    ) -> None:
+        self.timing_stats["total_gemini_api_wait_ms"] = round(self.timing_stats["total_gemini_api_wait_ms"] + api_wait_ms, 1)
+        self.timing_stats["total_gemini_local_ms"] = round(self.timing_stats["total_gemini_local_ms"] + local_ms, 1)
+        self.timing_stats["total_gemini_sleep_ms"] = round(self.timing_stats["total_gemini_sleep_ms"] + sleep_ms, 1)
+        self.timing_stats["total_gemini_calls"] += 1
+        if outcome == "SUCCESS":
+            self.timing_stats["calls_succeeded"] += 1
+        else:
+            self.timing_stats["calls_failed"] += 1
+        if attempt > 1:
+            self.timing_stats["calls_retried"] += 1
+
+        rec = {
+            "stage": stage,
+            "model": model,
+            "attempt": attempt,
+            "max_retries": max_retries,
+            "api_wait_ms": round(api_wait_ms, 1),
+            "local_ms": round(local_ms, 1),
+            "sleep_ms": round(sleep_ms, 1),
+            "outcome": outcome,
+            "http_status": http_status,
+            "error_category": error_category,
+            "used_fallback": used_fallback,
+        }
+        if batch_index is not None:
+            rec["batch_index"] = batch_index
+        self.timing_stats["call_details"].append(rec)
+
+        logger.info(
+            "[GEMINI_TIMING] stage=%s model=%s attempt=%d/%d outcome=%s api_wait_ms=%.1f local_ms=%.1f sleep_ms=%.1f http_status=%s error=%s",
+            stage, model, attempt, max_retries, outcome, api_wait_ms, local_ms, sleep_ms, http_status or "none", error_category or "none"
+        )
+
+    def get_timing_summary(self) -> Dict[str, Any]:
+        return {
+            "total_api_wait_ms": self.timing_stats["total_gemini_api_wait_ms"],
+            "total_local_ms": self.timing_stats["total_gemini_local_ms"],
+            "total_sleep_ms": self.timing_stats["total_gemini_sleep_ms"],
+            "total_calls": self.timing_stats["total_gemini_calls"],
+            "succeeded": self.timing_stats["calls_succeeded"],
+            "failed": self.timing_stats["calls_failed"],
+            "retried": self.timing_stats["calls_retried"],
+        }
 
     def validate_semantic_variant(self, word: str, target_variant: str, context_sentence: str) -> Dict[str, Any]:
         """
@@ -1359,6 +1439,7 @@ Return JSON with:
 JSON FORMAT ONLY. Do not invent replacements, only validate the target.
 """
 
+        _t_api = time.perf_counter()
         try:
             response = self.client.models.generate_content(
                 model=_MODEL,
@@ -1367,8 +1448,15 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
                     response_mime_type="application/json",
                 )
             )
+            api_wait_ms = (time.perf_counter() - _t_api) * 1000
+            _t_local = time.perf_counter()
             raw_text = (response.text or "").strip()
             if not raw_text:
+                self._record_gemini_timing(
+                    stage="semantic_variant", model=_MODEL,
+                    api_wait_ms=api_wait_ms, local_ms=(time.perf_counter() - _t_local) * 1000,
+                    sleep_ms=0.0, outcome="FAILED", error_category="EMPTY_RESPONSE", used_fallback=True
+                )
                 return {
                     "decision": "MANUAL_REVIEW",
                     "confidence": 0,
@@ -1395,14 +1483,27 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
                 except Exception as e:
                     logger.debug("Failed to record semantic validation result: %s", e)
 
+            local_ms = (time.perf_counter() - _t_local) * 1000
+            self._record_gemini_timing(
+                stage="semantic_variant", model=_MODEL,
+                api_wait_ms=api_wait_ms, local_ms=local_ms,
+                sleep_ms=0.0, outcome="SUCCESS"
+            )
             return parsed
         except Exception as e:
+            api_wait_ms = (time.perf_counter() - _t_api) * 1000
             error_class = e.__class__.__name__
             status_code = getattr(e, "code", "N/A")
-            api_message = getattr(e, "message", str(e))
+            api_message = _sanitize_error_message(getattr(e, "message", str(e)), getattr(self, "api_key", None))
+            self._record_gemini_timing(
+                stage="semantic_variant", model=_MODEL,
+                api_wait_ms=api_wait_ms, local_ms=0.0,
+                sleep_ms=0.0, outcome="FAILED", http_status=status_code,
+                error_category=error_class, used_fallback=True
+            )
             logger.warning(
-                "Gemini semantic validation failed [%s] HTTP=%s model=%s key_set=%s: %s",
-                error_class, status_code, _MODEL, bool(self.api_key), api_message
+                "Gemini semantic validation failed [%s] HTTP=%s model=%s key_set=%s: %s (api_wait_ms=%.1f)",
+                error_class, status_code, _MODEL, bool(self.api_key), api_message, api_wait_ms
             )
             return {
                 "decision": "MANUAL_REVIEW",
@@ -1517,6 +1618,7 @@ JSON FORMAT ONLY:
   "reason": "<concise explanation>"
 }}
 """
+        _t_api = time.perf_counter()
         try:
             response = self.client.models.generate_content(
                 model=_MODEL,
@@ -1525,8 +1627,15 @@ JSON FORMAT ONLY:
                     response_mime_type="application/json",
                 )
             )
+            api_wait_ms = (time.perf_counter() - _t_api) * 1000
+            _t_local = time.perf_counter()
             raw_text = (response.text or "").strip()
             if not raw_text:
+                self._record_gemini_timing(
+                    stage="citation_matching", model=_MODEL,
+                    api_wait_ms=api_wait_ms, local_ms=(time.perf_counter() - _t_local) * 1000,
+                    sleep_ms=0.0, outcome="FAILED", error_category="EMPTY_RESPONSE", used_fallback=True
+                )
                 return {
                     "decision": "NO_MATCH",
                     "matched_index": None,
@@ -1554,14 +1663,27 @@ JSON FORMAT ONLY:
                 except Exception as e:
                     logger.debug("Failed to record citation match result: %s", e)
 
+            local_ms = (time.perf_counter() - _t_local) * 1000
+            self._record_gemini_timing(
+                stage="citation_matching", model=_MODEL,
+                api_wait_ms=api_wait_ms, local_ms=local_ms,
+                sleep_ms=0.0, outcome="SUCCESS"
+            )
             return parsed
         except Exception as e:
+            api_wait_ms = (time.perf_counter() - _t_api) * 1000
             error_class = e.__class__.__name__
             status_code = getattr(e, "code", "N/A")
-            api_message = getattr(e, "message", str(e))
+            api_message = _sanitize_error_message(getattr(e, "message", str(e)), getattr(self, "api_key", None))
+            self._record_gemini_timing(
+                stage="citation_matching", model=_MODEL,
+                api_wait_ms=api_wait_ms, local_ms=0.0,
+                sleep_ms=0.0, outcome="FAILED", http_status=status_code,
+                error_category=error_class, used_fallback=True
+            )
             logger.warning(
-                "Gemini citation matching failed [%s] HTTP=%s model=%s: %s",
-                error_class, status_code, _MODEL, api_message
+                "Gemini citation matching failed [%s] HTTP=%s model=%s: %s (api_wait_ms=%.1f)",
+                error_class, status_code, _MODEL, api_message, api_wait_ms
             )
             return {
                 "decision": "NO_MATCH",
@@ -1682,6 +1804,7 @@ Output Format: JSON array of objects only:
 """
             max_retries = 2
             for attempt in range(max_retries):
+                _t_api = time.perf_counter()
                 try:
                     response = self.client.models.generate_content(
                         model=_MODEL,
@@ -1690,6 +1813,8 @@ Output Format: JSON array of objects only:
                             response_mime_type="application/json",
                         )
                     )
+                    api_wait_ms = (time.perf_counter() - _t_api) * 1000
+                    _t_local = time.perf_counter()
                     raw_text = (response.text or "").strip()
                     if raw_text.startswith("```json"):
                         raw_text = raw_text.replace("```json", "", 1).replace("```", "").strip()
@@ -1728,17 +1853,36 @@ Output Format: JSON array of objects only:
                                 )
                             except Exception as e:
                                 logger.debug("Failed to cache proper noun classification: %s", e)
+
+                        local_ms = (time.perf_counter() - _t_local) * 1000
+                        self._record_gemini_timing(
+                            stage="proper_nouns", model=_MODEL,
+                            attempt=attempt + 1, max_retries=max_retries,
+                            api_wait_ms=api_wait_ms, local_ms=local_ms,
+                            sleep_ms=0.0, outcome="SUCCESS"
+                        )
                         break
 
                 except Exception as e:
+                    api_wait_ms = (time.perf_counter() - _t_api) * 1000
                     error_class = e.__class__.__name__
                     status_code = getattr(e, "code", "N/A")
-                    api_message = getattr(e, "message", str(e))
-                    logger.warning(
-                        "Gemini proper noun classification failed [%s] HTTP=%s model=%s: %s",
-                        error_class, status_code, _MODEL, api_message
+                    api_message = _sanitize_error_message(getattr(e, "message", str(e)), getattr(self, "api_key", None))
+                    is_non_retry = _is_non_retryable_error(e)
+                    sleep_ms = 500.0 if (not is_non_retry and attempt < max_retries - 1) else 0.0
+                    self._record_gemini_timing(
+                        stage="proper_nouns", model=_MODEL,
+                        attempt=attempt + 1, max_retries=max_retries,
+                        api_wait_ms=api_wait_ms, local_ms=0.0,
+                        sleep_ms=sleep_ms, outcome="FAILED",
+                        http_status=status_code, error_category=error_class,
+                        used_fallback=True
                     )
-                    if _is_non_retryable_error(e):
+                    logger.warning(
+                        "Gemini proper noun classification failed [%s] HTTP=%s model=%s: %s (attempt=%d/%d, api_wait_ms=%.1f)",
+                        error_class, status_code, _MODEL, api_message, attempt + 1, max_retries, api_wait_ms
+                    )
+                    if is_non_retry:
                         logger.warning("Gemini proper noun classification non-retryable; disabling Gemini client.")
                         self.client = None
                         break
@@ -2533,6 +2677,7 @@ Input JSON:
             max_retries = 3
             batch_success = False
             for attempt in range(max_retries):
+                _t_api = time.perf_counter()
                 try:
                     response = self.client.models.generate_content(
                         model=self.model_name,
@@ -2541,7 +2686,8 @@ Input JSON:
                             response_mime_type="application/json",
                         )
                     )
-                    
+                    api_wait_ms = (time.perf_counter() - _t_api) * 1000
+                    _t_local = time.perf_counter()
                     response_text = (response.text or "").strip()
                     
                     if response_text:
@@ -2638,19 +2784,37 @@ Input JSON:
                         except Exception as e:
                             logger.error("Failed to record completed batch in AnalysisTracker: %s", e)
 
+                    local_ms = (time.perf_counter() - _t_local) * 1000
+                    self._record_gemini_timing(
+                        stage="apply_batch", model=self.model_name,
+                        batch_index=i, attempt=attempt + 1, max_retries=max_retries,
+                        api_wait_ms=api_wait_ms, local_ms=local_ms,
+                        sleep_ms=0.0, outcome="SUCCESS"
+                    )
                     batch_success = True
                     break # Success, break out of retry loop
                 
                 except Exception as e:
+                    api_wait_ms = (time.perf_counter() - _t_api) * 1000
                     error_class = e.__class__.__name__
                     status_code = getattr(e, "code", "N/A")
-                    api_message = getattr(e, "message", str(e))
-                    logger.warning(
-                        "Gemini batch error (batch=%d attempt=%d/%d) [%s] HTTP=%s key_set=%s: %s",
-                        i, attempt + 1, max_retries,
-                        error_class, status_code, bool(self.api_key), api_message
+                    api_message = _sanitize_error_message(getattr(e, "message", str(e)), getattr(self, "api_key", None))
+                    is_non_retry = _is_non_retryable_error(e)
+                    sleep_ms = 500.0 if (not is_non_retry and attempt < max_retries - 1) else 0.0
+                    self._record_gemini_timing(
+                        stage="apply_batch", model=self.model_name,
+                        batch_index=i, attempt=attempt + 1, max_retries=max_retries,
+                        api_wait_ms=api_wait_ms, local_ms=0.0,
+                        sleep_ms=sleep_ms, outcome="FAILED",
+                        http_status=status_code, error_category=error_class,
+                        used_fallback=True
                     )
-                    if _is_non_retryable_error(e):
+                    logger.warning(
+                        "Gemini batch error (batch=%d attempt=%d/%d) [%s] HTTP=%s key_set=%s: %s (api_wait_ms=%.1f)",
+                        i, attempt + 1, max_retries,
+                        error_class, status_code, bool(self.api_key), api_message, api_wait_ms
+                    )
+                    if is_non_retry:
                         logger.warning("Gemini error is non-retryable; disabling Gemini handler for this run.")
                         self.client = None
                         break

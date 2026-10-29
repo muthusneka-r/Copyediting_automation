@@ -211,3 +211,37 @@ AUDIT_LOG_DIR = os.path.join(BACKEND_DIR, "audit_logs")
 if not os.path.exists(AUDIT_LOG_DIR):
     AUDIT_LOG_DIR = os.path.join(ROOT_DIR, "audit_logs")
 os.environ["AUDIT_LOG_DIR"] = AUDIT_LOG_DIR
+
+# ── Logging Configuration ─────────────────────────────────────────────────────
+LOG_LEVEL = os.getenv("LOG_LEVEL", "DEBUG" if DEBUG else "INFO")
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": LOG_LEVEL,
+    },
+    "loggers": {
+        "journal_engine": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "api_app": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+    },
+}

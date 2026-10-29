@@ -585,8 +585,16 @@ def analyze_text(request):
     t_start = time.perf_counter()
     timings = {}
 
+    raw_req_id = request.headers.get("X-Request-ID") or (request.data.get("request_id") if isinstance(request.data, dict) else None)
+    if raw_req_id and isinstance(raw_req_id, str):
+        clean_id = re.sub(r"[^a-zA-Z0-9_\-]", "", raw_req_id)[:64]
+        request_id = clean_id if clean_id else f"req_{uuid.uuid4().hex[:8]}"
+    else:
+        request_id = f"req_{uuid.uuid4().hex[:8]}" 
+
     serializer = AnalyzeTextRequestSerializer(data=request.data)
     if not serializer.is_valid():
+        logger.warning("[REQ:%s] analyze_text validation failed: %s", request_id, serializer.errors)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     data = serializer.validated_data
@@ -626,6 +634,11 @@ def analyze_text(request):
         is_selection = data.get("is_selection", False) or (data.get("analysis_scope") in ("selection", "partial"))
         is_batch = data.get("is_batch", False) or (total_batches is not None and total_batches > 1) or bool(batch_id and batch_id != "single")
         doc_id = None
+
+        logger.info(
+            "[REQ:%s] analyze_text started: config=%s lang=%s is_selection=%s is_batch=%s text_chars=%d",
+            request_id, config_name, lang, is_selection, is_batch, len(data.get("text", ""))
+        )
         try:
             if session_id:
                 doc_id = session_id
@@ -825,6 +838,7 @@ def analyze_text(request):
         # Run EditorialOrchestrator to get Author Queries and Checker Issues.
         # Exclude copy_editing from the orchestrator: RuleEngine results are already
         # in all_results above and CopyEditingChecker would duplicate them.
+        t_orch_start = time.perf_counter()
         orchestrator = EditorialOrchestrator(orch_profile_text)
         workflow_issues, workflow_queries, _, _ = orchestrator.run_pipeline(dom)
 
@@ -843,6 +857,7 @@ def analyze_text(request):
                     workflow_queries.append(dmq)
             except Exception as e:
                 logger.debug("Failed checking doc_dom metadata: %s", e)
+        timings["orchestrator_pipeline_ms"] = round((time.perf_counter() - t_orch_start) * 1000, 1)
 
         # Dedup: track canonical (rule, para_index, original) keys already present in output
         # so orchestrator issues don't repeat what RuleEngine+LanguageEngine already reported.
@@ -1019,6 +1034,7 @@ def analyze_text(request):
         output = [it for it in output if _is_credible_citation_or_reference_issue(it)]
 
         # If a session exists, reconcile output with the session's citation validation state
+        t_reconcile_start = time.perf_counter()
         if session_id:
             try:
                 from api_app.models import AnalysisRecord
@@ -1150,7 +1166,10 @@ def analyze_text(request):
                             present_keys.add((c_p_idx, c_raw, c_start))
             except Exception as e:
                 logger.debug("Failed reconciling session citations in output: %s", e)
+        if session_id:
+            timings["session_reconciliation_ms"] = round((time.perf_counter() - t_reconcile_start) * 1000, 1)
 
+        t_fmt_start = time.perf_counter()
         is_unisc_profile = (
             "unisc" in config_name.lower()
             or "risepoint" in config_name.lower()
@@ -1172,18 +1191,41 @@ def analyze_text(request):
                 if it.get("rule_id") not in unisc_excluded_spacing_rules
                 and not any(it.get("rule_id", "").endswith(suff) for suff in ("_CONSECUTIVE_SPACES", "_WHITESPACE_RULE"))
             ]
+        timings["output_formatting_ms"] = round((time.perf_counter() - t_fmt_start) * 1000, 1)
+
+        # Bubble up Gemini summary if present in lang_substages
+        if "gemini" in timings.get("lang_substages", {}):
+            g_summary = timings["lang_substages"]["gemini"]
+            timings["gemini_api_wait_ms"] = g_summary.get("total_api_wait_ms", 0.0)
+            timings["gemini_sleep_ms"] = g_summary.get("total_sleep_ms", 0.0)
+            timings["gemini_calls"] = g_summary.get("total_calls", 0)
 
         t_end = time.perf_counter()
-        timings["total_internal_ms"] = round((t_end - t_start) * 1000, 1)
-        logger.info("analyze_text stage timings: %s", timings)
+        total_ms = round((t_end - t_start) * 1000, 1)
+        timings["total_internal_ms"] = total_ms
+
+        logger.info(
+            "[REQ:%s] analyze_text finished: outcome=SUCCESS duration_ms=%.1f findings=%d stages=%s",
+            request_id, total_ms, len(output), timings
+        )
 
         resp = Response(output)
+        resp["X-Request-ID"] = request_id
         resp["X-Stage-Timings"] = json.dumps(timings)
         server_timings = [f"{k};dur={v}" for k, v in timings.items() if isinstance(v, (int, float))]
         resp["Server-Timing"] = ", ".join(server_timings)
         return resp
 
     except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - t_start) * 1000, 1)
+        req_id = request_id if "request_id" in locals() else "unknown"
+        safe_err_msg = " ".join(str(exc).split())[:200]
+        safe_err_msg = re.sub(r"(AIza[0-9A-Za-z-_]{35})", "[REDACTED_API_KEY]", safe_err_msg)
+        safe_err_msg = re.sub(r"(Bearer\s+[A-Za-z0-9\-_\.]+)", "Bearer [REDACTED_TOKEN]", safe_err_msg)
+        logger.error(
+            "[REQ:%s] analyze_text failed: outcome=ERROR duration_ms=%.1f error=%s: %s",
+            req_id, elapsed_ms, exc.__class__.__name__, safe_err_msg
+        )
         return Response(
             {"error": str(exc), "traceback": traceback.format_exc()},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,

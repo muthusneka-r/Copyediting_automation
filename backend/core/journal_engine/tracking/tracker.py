@@ -1,3 +1,4 @@
+import time
 import hashlib
 import json
 import logging
@@ -49,6 +50,7 @@ class AnalysisTracker:
         """
         Retrieves or initializes an AnalysisDocument record in the database.
         """
+        t0 = time.perf_counter()
         try:
             from api_app.models import AnalysisDocument
             doc, created = AnalysisDocument.objects.get_or_create(
@@ -64,6 +66,8 @@ class AnalysisTracker:
                 if metadata:
                     doc.metadata = {**doc.metadata, **metadata}
                 doc.save(update_fields=["file_fingerprint", "metadata", "updated_at"])
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("[DB_TIMING] get_or_create_document took %.2fms (doc_id=%s, created=%s)", (time.perf_counter() - t0) * 1000, document_id, created)
             return doc
         except Exception as e:
             logger.debug("Database not available for get_or_create_document: %s", e)
@@ -142,6 +146,7 @@ class AnalysisTracker:
         """
         Persists completed analysis records immediately for a batch of items.
         """
+        t0 = time.perf_counter()
         try:
             from django.db import transaction
             from api_app.models import AnalysisDocument, AnalysisRecord
@@ -175,6 +180,8 @@ class AnalysisTracker:
                             "error_info": "",
                         }
                     )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("[DB_TIMING] record_completed_batch took %.2fms (doc=%s, items=%d, cond=%s)", (time.perf_counter() - t0) * 1000, document_id, len(batch_items), condition_id)
         except Exception as e:
             logger.error("Failed to persist analysis batch for doc %s: %s", document_id, e)
 
@@ -332,6 +339,7 @@ class AnalysisTracker:
         Retrieves or initializes a document session record.
         Maintains document revision and lifecycle status.
         """
+        t0 = time.perf_counter()
         try:
             from django.utils import timezone
             from datetime import timedelta
@@ -376,6 +384,8 @@ class AnalysisTracker:
             if update_fields:
                 doc.save(update_fields=list(set(update_fields)))
 
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("[DB_TIMING] get_or_create_session took %.2fms (session_id=%s, created=%s)", (time.perf_counter() - t0) * 1000, session_id, created)
             return doc
         except Exception as e:
             logger.error("Failed in get_or_create_session for %s: %s", session_id, e)
@@ -410,6 +420,7 @@ class AnalysisTracker:
             parse_reference,
         )
 
+        t0 = time.perf_counter()
         doc = cls.get_or_create_session(session_id)
         if not doc or doc.status == "expired":
             return [], {}
@@ -972,6 +983,8 @@ class AnalysisTracker:
             "citation_stats": session_stats,
         }
         # If session has citations/references, return consolidated session issues
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("[DB_TIMING] record_batch took %.2fms (session_id=%s, paras=%d)", (time.perf_counter() - t0) * 1000, session_id, len(paragraphs))
         return session_issues if session_issues is not None else batch_issues, summary
 
     @classmethod

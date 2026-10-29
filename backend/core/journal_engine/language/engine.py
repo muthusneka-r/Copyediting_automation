@@ -393,6 +393,7 @@ class LanguageEngine:
 
         self.last_timings["prebatch_lt_check_ms"] = round((_t.perf_counter() - _t_lt) * 1000, 1)
         _t_handlers = _t.perf_counter()
+        _handler_timings = {}
         # 3. Apply handlers to every paragraph in raw_paragraphs
         for para_index, para in enumerate(dom.raw_paragraphs):
 
@@ -424,9 +425,12 @@ class LanguageEngine:
             para_results = []
 
             for handler in self.handlers:
+                _th = _t.perf_counter()
                 current_text, results = handler.apply(
                     current_text, para=para, dry_run=dry_run
                 )
+                _hn = handler.__class__.__name__
+                _handler_timings[_hn] = _handler_timings.get(_hn, 0.0) + (_t.perf_counter() - _th)
                 from journal_engine.rules.engine import compute_nav_context
                 for res in results:
                     if res.char_start >= 0 and res.char_end > res.char_start:
@@ -453,6 +457,10 @@ class LanguageEngine:
                         replace_text_in_paragraph_runs(para, res.original, res.corrected)
 
         self.last_timings["handlers_loop_ms"] = round((_t.perf_counter() - _t_handlers) * 1000, 1)
+        if _handler_timings and logger.isEnabledFor(logging.DEBUG):
+            logger.debug("[HANDLERS_TIMING] breakdown: %s", {k: round(v * 1000, 1) for k, v in _handler_timings.items()})
+        if self.llm_handler and hasattr(self.llm_handler, "get_timing_summary"):
+            self.last_timings["gemini"] = self.llm_handler.get_timing_summary()
         return dom, all_results, consistency_report
 
     def apply_confirmed_language_fixes(
