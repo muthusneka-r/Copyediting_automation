@@ -14,6 +14,8 @@ import os
 import re
 import json
 import uuid
+import time
+import shutil
 import tempfile
 import traceback
 import logging
@@ -425,7 +427,13 @@ def _resolve_profile_config(name: str | None = None) -> str:
 @api_view(["GET"])
 def health(request):
     """Simple health check."""
-    return Response({"status": "ok", "service": "Journal Automation Engine (Django)"})
+    return Response({
+        "status": "ok",
+        "service": "Journal Automation Engine (Django)",
+        "has_java": bool(shutil.which("java")),
+        "java_path": shutil.which("java") or None,
+        "db_engine": settings.DATABASES["default"]["ENGINE"].split(".")[-1],
+    })
 
 
 @api_view(["POST"])
@@ -570,10 +578,13 @@ def download_docx(request):
 @parser_classes([JSONParser, MultiPartParser, FormParser])
 def analyze_text(request):
     """
-    Text-only analysis — maintains backward compatibility with the Word Add-in.
+    Text-only analysis – maintains backward compatibility with the Word Add-in.
     Accepts: JSON { text, target_language, config }
     Returns: list of AnalysisResult objects
     """
+    t_start = time.perf_counter()
+    timings = {}
+
     serializer = AnalyzeTextRequestSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -608,6 +619,9 @@ def analyze_text(request):
         total_pages_expected = data.get("total_pages_expected") or (total_batches if is_batch else None)
         empty_pages = data.get("empty_pages", [])
 
+        timings["serializer_and_profile_ms"] = round((time.perf_counter() - t_start) * 1000, 1)
+        t_track_start = time.perf_counter()
+
         # Track persistent analysis for plain text / selected text
         doc_id = None
         try:
@@ -630,6 +644,9 @@ def analyze_text(request):
         except Exception as e:
             logger.debug("Failed to register text analysis in tracker: %s", e)
 
+        timings["tracker_ms"] = round((time.perf_counter() - t_track_start) * 1000, 1)
+
+        t_init_start = time.perf_counter()
         lang_engine = LanguageEngine(
             lang,
             lang_config_dir,
@@ -638,6 +655,8 @@ def analyze_text(request):
             document_id=doc_id,
         )
         rule_engine = RuleEngine(config_path)
+        timings["engines_init_ms"] = round((time.perf_counter() - t_init_start) * 1000, 1)
+        t_dom_start = time.perf_counter()
 
         global_indices = data.get("global_indices")
         if global_indices is None and isinstance(request.data, dict):
@@ -747,15 +766,24 @@ def analyze_text(request):
         if "front_matter" in orch_profile_text["checkers"]:
             rule_skips.update({"STRUCT_ABSTRACT_LENGTH", "STRUCT_KW_COUNT"})
 
+        timings["dom_and_classify_ms"] = round((time.perf_counter() - t_dom_start) * 1000, 1)
+
+        t_lang_proc = time.perf_counter()
         _, lang_results, _ = lang_engine.process_document(
             dom,
             dry_run=True,
             full_text=full_text,
             doc_dom=doc_dom,
         )
+        timings["lang_process_doc_ms"] = round((time.perf_counter() - t_lang_proc) * 1000, 1)
+        if hasattr(lang_engine, "last_timings"):
+            timings["lang_substages"] = lang_engine.last_timings
+
+        t_rule_proc = time.perf_counter()
         rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang, skip_rules=rule_skips)
         all_results = rule_results + lang_results
         all_results = deduplicate_issues(all_results)
+        timings["rule_validate_doc_ms"] = round((time.perf_counter() - t_rule_proc) * 1000, 1)
 
         output = []
         for r in all_results:
@@ -1143,7 +1171,15 @@ def analyze_text(request):
                 and not any(it.get("rule_id", "").endswith(suff) for suff in ("_CONSECUTIVE_SPACES", "_WHITESPACE_RULE"))
             ]
 
-        return Response(output)
+        t_end = time.perf_counter()
+        timings["total_internal_ms"] = round((t_end - t_start) * 1000, 1)
+        logger.info("analyze_text stage timings: %s", timings)
+
+        resp = Response(output)
+        resp["X-Stage-Timings"] = json.dumps(timings)
+        server_timings = [f"{k};dur={v}" for k, v in timings.items() if isinstance(v, (int, float))]
+        resp["Server-Timing"] = ", ".join(server_timings)
+        return resp
 
     except Exception as exc:
         return Response(

@@ -239,8 +239,14 @@ class LanguageEngine:
         full_text: Optional[str] = None,
         doc_dom: Optional[DocumentDOM] = None,
     ) -> Tuple[DocumentDOM, List[RuleResult], dict]:
+        import time as _t
+        self.last_timings = {}
+        _t0 = _t.perf_counter()
+
         # 1. Pre-process to identify contexts across ALL paragraphs
         self.scanner.scan_document(dom)
+        self.last_timings["scanner_ms"] = round((_t.perf_counter() - _t0) * 1000, 1)
+        _t_pn = _t.perf_counter()
 
         # 1b. Context-aware proper-noun and author-name protection
         from .proper_nouns import ProperNounExtractor
@@ -249,6 +255,7 @@ class LanguageEngine:
             full_text=full_text,
             doc_dom=doc_dom,
         )
+        self.last_timings["proper_nouns_ms"] = round((_t.perf_counter() - _t_pn) * 1000, 1)
 
         pre_classifications = {}
         if self.llm_handler and hasattr(self.llm_handler, "classify_proper_nouns_batch"):
@@ -320,6 +327,7 @@ class LanguageEngine:
         # offset-mapped results back into each para._lt_matches_cache.
         # Both GeneralSpellChecker and GrammarHandler will then hit the cache and
         # skip their individual LT calls entirely.
+        _t_lt = _t.perf_counter()
         if self.language_tool:
             _PARA_SEP = "\n\n\x00\n\n"  # 5-char separator that LT won't analyse
             _SEP_LEN = len(_PARA_SEP)
@@ -383,6 +391,8 @@ class LanguageEngine:
                     logger.debug("Pre-batch LT check failed (will fall back to per-para): %s", _e)
         # ─────────────────────────────────────────────────────────────────────
 
+        self.last_timings["prebatch_lt_check_ms"] = round((_t.perf_counter() - _t_lt) * 1000, 1)
+        _t_handlers = _t.perf_counter()
         # 3. Apply handlers to every paragraph in raw_paragraphs
         for para_index, para in enumerate(dom.raw_paragraphs):
 
@@ -442,6 +452,7 @@ class LanguageEngine:
                     if res.original and res.corrected:
                         replace_text_in_paragraph_runs(para, res.original, res.corrected)
 
+        self.last_timings["handlers_loop_ms"] = round((_t.perf_counter() - _t_handlers) * 1000, 1)
         return dom, all_results, consistency_report
 
     def apply_confirmed_language_fixes(
