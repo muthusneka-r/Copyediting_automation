@@ -1127,20 +1127,7 @@ class GrammarHandler(BaseHandler):
         if language_tool is not None:
             self.tool = language_tool
         else:
-            try:
-                # Map internal engine codes to language_tool_python codes
-                tl = target_language.lower()
-                if "uk" in tl or "gb" in tl or "oxford" in tl:
-                    lang_code = "en-GB"
-                elif "au" in tl or "macquarie" in tl:
-                    lang_code = "en-AU"
-                else:
-                    lang_code = "en-US"
-                import language_tool_python
-                self.tool = language_tool_python.LanguageTool(lang_code)
-            except Exception as e:
-                print(f"Failed to initialize LanguageTool: {e}")
-                self.tool = None
+            self.tool = None
 
     def set_document_context(
         self,

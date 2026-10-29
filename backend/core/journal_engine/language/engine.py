@@ -83,19 +83,32 @@ class LanguageToolRegistry:
         """
         lang_code = cls.normalize_lang_code(target_language)
         with cls._registry_lock:
+            if lang_code in cls._instances:
+                raw_tool = cls._instances[lang_code]
+                lock = cls._instance_locks[lang_code]
+                return ThreadSafeLanguageTool(raw_tool, lock, lang_code)
+
+            # Fast check: If java executable is not present (e.g. Vercel serverless),
+            # do not attempt LanguageTool initialization as it will attempt to download
+            # a 200MB zip file or block for 35+ seconds before failing.
+            import shutil
+            if not shutil.which("java"):
+                logger.info("Java executable not found in PATH; skipping LanguageTool for %s", lang_code)
+                return None
+
             if lang_code in cls._failed_languages:
                 return None
-            if lang_code not in cls._instances:
-                try:
-                    import language_tool_python
-                    logger.info("Initializing process-local LanguageTool instance for %s", lang_code)
-                    raw_tool = language_tool_python.LanguageTool(lang_code)
-                    cls._instances[lang_code] = raw_tool
-                    cls._instance_locks[lang_code] = threading.Lock()
-                except Exception as e:
-                    logger.warning("Failed to initialize LanguageTool for %s: %s", lang_code, e)
-                    cls._failed_languages.add(lang_code)
-                    return None
+
+            try:
+                import language_tool_python
+                logger.info("Initializing process-local LanguageTool instance for %s", lang_code)
+                raw_tool = language_tool_python.LanguageTool(lang_code)
+                cls._instances[lang_code] = raw_tool
+                cls._instance_locks[lang_code] = threading.Lock()
+            except Exception as e:
+                logger.warning("Failed to initialize LanguageTool for %s: %s", lang_code, e)
+                cls._failed_languages.add(lang_code)
+                return None
 
             raw_tool = cls._instances[lang_code]
             lock = cls._instance_locks[lang_code]
