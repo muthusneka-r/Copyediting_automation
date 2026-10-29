@@ -1277,6 +1277,65 @@ def _sanitize_error_message(msg: Any, key: Optional[str] = None) -> str:
     clean = re.sub(r"(Bearer\s+[A-Za-z0-9\-_\.]+)", "Bearer [REDACTED_TOKEN]", clean)
     return clean[:200]
 
+def _inspect_error_quota_info(e: Exception) -> Dict[str, Any]:
+    """
+    Safely inspects structured error details and headers from google-genai APIError.
+    Extracts status, reason, quota limits, metric, and retryDelay without exposing secrets.
+    """
+    info: Dict[str, Any] = {
+        "status_code": getattr(e, "code", getattr(e, "status_code", None)),
+        "status": getattr(e, "status", None),
+        "reason": None,
+        "quota_limit": None,
+        "quota_metric": None,
+        "quota_id": None,
+        "retry_delay": None,
+        "is_daily_or_billing_exhausted": False,
+    }
+    raw_details = getattr(e, "details", None)
+    if isinstance(raw_details, dict):
+        err_obj = raw_details.get("error", raw_details)
+        if isinstance(err_obj, dict):
+            info["status"] = info["status"] or err_obj.get("status")
+            details_list = err_obj.get("details", [])
+            if isinstance(details_list, list):
+                for d in details_list:
+                    if not isinstance(d, dict):
+                        continue
+                    dtype = str(d.get("@type", ""))
+                    if "ErrorInfo" in dtype:
+                        info["reason"] = d.get("reason")
+                        meta = d.get("metadata", {})
+                        if isinstance(meta, dict):
+                            info["quota_limit"] = meta.get("quota_limit")
+                            info["quota_metric"] = meta.get("quota_metric")
+                            info["quota_id"] = meta.get("quota_id")
+                    elif "RetryInfo" in dtype:
+                        info["retry_delay"] = d.get("retryDelay")
+                    elif "QuotaFailure" in dtype:
+                        violations = d.get("violations", [])
+                        if violations and isinstance(violations, list) and isinstance(violations[0], dict):
+                            info["quota_metric"] = info["quota_metric"] or violations[0].get("subject")
+
+    # Inspect HTTP response headers if available
+    resp = getattr(e, "response", None)
+    if resp is not None and hasattr(resp, "headers"):
+        retry_hdr = resp.headers.get("retry-after")
+        if retry_hdr and not info["retry_delay"]:
+            info["retry_delay"] = f"{retry_hdr}s"
+
+    msg = str(getattr(e, "message", e)).lower()
+    err_str = str(e).lower()
+    if any(k in msg or k in err_str for k in ("exceeded your current quota", "check your plan and billing", "quota exceeded")):
+        info["is_daily_or_billing_exhausted"] = True
+    elif info.get("reason") == "QUOTA_EXCEEDED":
+        info["is_daily_or_billing_exhausted"] = True
+    elif info.get("quota_limit") and "day" in str(info.get("quota_limit")).lower():
+        info["is_daily_or_billing_exhausted"] = True
+
+    return info
+
+
 def _is_non_retryable_error(e: Exception) -> bool:
     status_code = getattr(e, "code", getattr(e, "status_code", None))
     msg = str(getattr(e, "message", e)).lower()
@@ -1285,6 +1344,18 @@ def _is_non_retryable_error(e: Exception) -> bool:
         return True
     if any(k in msg or k in err_str for k in ("401", "403", "404", "api key not valid", "not found", "unauthorized", "invalid argument", "permission_denied")):
         return True
+    if status_code == 429:
+        quota_info = _inspect_error_quota_info(e)
+        if quota_info.get("is_daily_or_billing_exhausted"):
+            return True
+        retry_delay = quota_info.get("retry_delay")
+        if retry_delay:
+            try:
+                sec = float(str(retry_delay).rstrip("s"))
+                if sec > 2.0:
+                    return True
+            except (ValueError, TypeError):
+                pass
     return False
 
 
@@ -1569,6 +1640,14 @@ JSON FORMAT ONLY. Do not invent replacements, only validate the target.
                 sleep_ms=0.0, outcome="FAILED", http_status=status_code,
                 error_category=err_category, used_fallback=True
             )
+            q_info = _inspect_error_quota_info(e)
+            if q_info.get("status") or q_info.get("reason") or q_info.get("quota_limit") or q_info.get("is_daily_or_billing_exhausted"):
+                logger.info(
+                    "[GEMINI_QUOTA_DIAGNOSTIC] status=%s reason=%s limit=%s metric=%s id=%s retry_delay=%s exhausted=%s",
+                    q_info.get("status"), q_info.get("reason"), q_info.get("quota_limit"),
+                    q_info.get("quota_metric"), q_info.get("quota_id"), q_info.get("retry_delay"),
+                    q_info.get("is_daily_or_billing_exhausted")
+                )
             logger.warning(
                 "Gemini semantic validation failed [%s] HTTP=%s model=%s key_set=%s: %s (api_wait_ms=%.1f)",
                 error_class, status_code, _MODEL, bool(self.api_key), api_message, api_wait_ms
@@ -2897,6 +2976,14 @@ Input JSON:
                         http_status=status_code, error_category=err_category,
                         used_fallback=True
                     )
+                    q_info = _inspect_error_quota_info(e)
+                    if q_info.get("status") or q_info.get("reason") or q_info.get("quota_limit") or q_info.get("is_daily_or_billing_exhausted"):
+                        logger.info(
+                            "[GEMINI_QUOTA_DIAGNOSTIC] status=%s reason=%s limit=%s metric=%s id=%s retry_delay=%s exhausted=%s",
+                            q_info.get("status"), q_info.get("reason"), q_info.get("quota_limit"),
+                            q_info.get("quota_metric"), q_info.get("quota_id"), q_info.get("retry_delay"),
+                            q_info.get("is_daily_or_billing_exhausted")
+                        )
                     logger.warning(
                         "Gemini batch error (batch=%d attempt=%d/%d) [%s] HTTP=%s key_set=%s: %s (api_wait_ms=%.1f)",
                         i, attempt + 1, max_retries,

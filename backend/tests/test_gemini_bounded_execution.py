@@ -133,3 +133,60 @@ class TestGeminiHandlerBoundedExecution:
         last_call = handler.timing_stats["call_details"][-1]
         assert last_call["error_category"] == "TimeoutException"
         assert last_call["used_fallback"] is True
+
+    def test_exhausted_quota_error_fails_fast_without_retrying(self):
+        from journal_engine.language.handlers import _is_non_retryable_error, _inspect_error_quota_info
+
+        class MockQuotaError(Exception):
+            def __init__(self, code, message, status, details):
+                self.code = code
+                self.message = message
+                self.status = status
+                self.details = details
+                super().__init__(f"{code} {status}. {message}")
+
+        quota_msg = "You exceeded your current quota, please check your plan and billing details."
+        quota_details = {
+            "error": {
+                "code": 429,
+                "message": quota_msg,
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "QUOTA_EXCEEDED", "metadata": {"quota_limit": "GenerateContentRequestsPerDayPerProject"}}
+                ]
+            }
+        }
+        quota_err = MockQuotaError(429, quota_msg, "RESOURCE_EXHAUSTED", quota_details)
+
+        info = _inspect_error_quota_info(quota_err)
+        assert info["status"] == "RESOURCE_EXHAUSTED"
+        assert info["reason"] == "QUOTA_EXCEEDED"
+        assert info["is_daily_or_billing_exhausted"] is True
+        assert _is_non_retryable_error(quota_err) is True
+
+        handler = GeminiLLMHandler(
+            target_language="en-GB",
+            api_key="test_api_key_mock",
+        )
+        handler.client = MagicMock()
+        handler.client.models.generate_content.side_effect = quota_err
+
+        para_mock = MagicMock()
+        para_mock.id = "p1"
+        para_mock.text = "This is a sample sentence."
+        run_mock = MagicMock()
+        run_mock.text = "This is a sample sentence."
+        run_mock.is_protected = False
+        run_mock.is_quote = False
+        run_mock.is_url = False
+        run_mock.is_citation = False
+        para_mock.runs = [run_mock]
+
+        with patch("time.sleep") as mock_sleep:
+            results = handler.apply_batch([para_mock])
+            assert mock_sleep.call_count == 0
+            assert handler.client is None
+
+        summary = handler.get_timing_summary()
+        assert summary["failed"] == 1
+        assert summary["retried"] == 0
