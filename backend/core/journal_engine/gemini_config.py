@@ -11,7 +11,7 @@ import os
 
 # Default Gemini model used when GEMINI_MODEL env var is not set.
 # Update this constant when certifying a new model for production.
-DEFAULT_GEMINI_MODEL: str = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL: str = "gemini-3.8-flash"
 
 
 def get_gemini_model() -> str:
