@@ -623,6 +623,8 @@ def analyze_text(request):
         t_track_start = time.perf_counter()
 
         # Track persistent analysis for plain text / selected text
+        is_selection = data.get("is_selection", False) or (data.get("analysis_scope") in ("selection", "partial"))
+        is_batch = data.get("is_batch", False) or (total_batches is not None and total_batches > 1) or bool(batch_id and batch_id != "single")
         doc_id = None
         try:
             if session_id:
@@ -632,7 +634,7 @@ def analyze_text(request):
                     total_pages_expected=total_pages_expected,
                     metadata={"config": config_name, "target_language": lang}
                 )
-            else:
+            elif not is_selection:
                 doc_fingerprint = compute_document_fingerprint(data["text"])
                 doc_id = doc_fingerprint
                 AnalysisTracker.get_or_create_document(

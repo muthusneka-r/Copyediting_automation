@@ -1260,6 +1260,17 @@ class GrammarHandler(BaseHandler):
 from journal_engine.gemini_config import DEFAULT_GEMINI_MODEL, get_gemini_model  # noqa: F401
 
 
+def _is_non_retryable_error(e: Exception) -> bool:
+    status_code = getattr(e, "code", getattr(e, "status_code", None))
+    msg = str(getattr(e, "message", e)).lower()
+    err_str = str(e).lower()
+    if status_code in (400, 401, 403, 404):
+        return True
+    if any(k in msg or k in err_str for k in ("401", "403", "404", "api key not valid", "not found", "unauthorized", "invalid argument", "permission_denied")):
+        return True
+    return False
+
+
 class GeminiLLMHandler(BaseHandler):
     """
     Uses the Gemini API to detect advanced grammar, flow, and stylistic issues.
@@ -1727,8 +1738,12 @@ Output Format: JSON array of objects only:
                         "Gemini proper noun classification failed [%s] HTTP=%s model=%s: %s",
                         error_class, status_code, _MODEL, api_message
                     )
+                    if _is_non_retryable_error(e):
+                        logger.warning("Gemini proper noun classification non-retryable; disabling Gemini client.")
+                        self.client = None
+                        break
                     if attempt < max_retries - 1:
-                        time.sleep(2 * (attempt + 1))
+                        time.sleep(0.5)
                     else:
                         break
 
@@ -2635,9 +2650,12 @@ Input JSON:
                         i, attempt + 1, max_retries,
                         error_class, status_code, bool(self.api_key), api_message
                     )
+                    if _is_non_retryable_error(e):
+                        logger.warning("Gemini error is non-retryable; disabling Gemini handler for this run.")
+                        self.client = None
+                        break
                     if attempt < max_retries - 1:
-                        # Back-off: respect free-tier 15 RPM limit
-                        time.sleep(10 * (attempt + 1))
+                        time.sleep(0.5)
                     else:
                         logger.error(
                             "Gemini batch %d skipped after %d failed attempts.", i, max_retries
@@ -2661,7 +2679,7 @@ Input JSON:
             # Add a small delay between batches to respect free tier rate limits (15 RPM)
             # 15 RPM = 1 request every 4 seconds.
             if i + batch_size < len(missing_paragraphs):
-                time.sleep(4)
+                time.sleep(0.2)
 
         # Return results aligned with the original input list
         return [(p, results_map.get(p.id, [])) for p in paragraphs]
