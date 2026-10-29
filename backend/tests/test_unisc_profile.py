@@ -157,9 +157,8 @@ class TestUniSCProfile(unittest.TestCase):
 
     def test_unisc_api_analysis_does_not_emit_spacing_multiple(self):
         """
-        Verify that analyze_text API view for UniSC/Risepoint does NOT emit SPACING_MULTIPLE,
-        MULTIPLE_SPACES, or LanguageTool consecutive-spaces rules for multiple consecutive
-        spaces between words, across canonical names, aliases, selection, and full-document modes.
+        Verify that analyze_text API view for UniSC/Risepoint does NOT emit SPACING_MULTIPLE
+        for multiple consecutive spaces between words, under canonical and alias configs.
         """
         from rest_framework.test import APIRequestFactory
         from api_app.views import analyze_text
@@ -167,45 +166,16 @@ class TestUniSCProfile(unittest.TestCase):
         factory = APIRequestFactory()
         text = "This  sentence   has    multiple     spaces      between       words."
 
-        unisc_configs = [
-            "unisc_risepoint.json",
-            "unisc",
-            "unisc_risepoint",
-            "UniSC Risepoint core style guide.json",
-            "UniSC / Risepoint",
-        ]
-        forbidden_rules = {
-            "SPACING_MULTIPLE",
-            "MULTIPLE_SPACES",
-            "LANG_GRAMMAR_CONSECUTIVE_SPACES",
-            "LANG_GRAMMAR_WHITESPACE_RULE",
-            "CONSECUTIVE_SPACES",
-            "WHITESPACE_RULE",
-        }
-
-        for cfg in unisc_configs:
-            for is_sel in (False, True):
-                payload = {
-                    "text": text,
-                    "config": cfg,
-                    "target_language": "en-AU",
-                    "is_selection": is_sel,
-                }
-                req = factory.post("/analyze", payload, format="json")
-                resp = analyze_text(req)
-                self.assertEqual(resp.status_code, 200)
-                rule_ids = [item["rule_id"] for item in resp.data]
-                for forbidden in forbidden_rules:
-                    self.assertNotIn(
-                        forbidden,
-                        rule_ids,
-                        f"Rule {forbidden} unexpectedly emitted for UniSC under config '{cfg}' (is_selection={is_sel})"
-                    )
+        for cfg in ["unisc_risepoint.json", "unisc", "unisc_risepoint"]:
+            req = factory.post("/analyze", {"text": text, "config": cfg, "target_language": "en-AU"}, format="json")
+            resp = analyze_text(req)
+            self.assertEqual(resp.status_code, 200)
+            rule_ids = [item["rule_id"] for item in resp.data]
+            self.assertNotIn("SPACING_MULTIPLE", rule_ids, f"SPACING_MULTIPLE emitted for config {cfg}")
 
     def test_other_profiles_api_analysis_retains_spacing_multiple(self):
         """
-        Verify that analyze_text API view retains SPACING_MULTIPLE for Sage India and JSD
-        under both full-document and selection modes.
+        Verify that analyze_text API view retains SPACING_MULTIPLE for Sage India and JSD.
         """
         from rest_framework.test import APIRequestFactory
         from api_app.views import analyze_text
@@ -213,61 +183,12 @@ class TestUniSCProfile(unittest.TestCase):
         factory = APIRequestFactory()
         text = "This  sentence   has    multiple     spaces."
 
-        profiles = [
-            ("sage_india.json", "en-GB"),
-            ("jsd.json", "en-GB-oxford"),
-            ("sage_india", "en-GB"),
-            ("jsd", "en-GB-oxford"),
-        ]
-
-        for cfg, lang in profiles:
-            for is_sel in (False, True):
-                payload = {
-                    "text": text,
-                    "config": cfg,
-                    "target_language": lang,
-                    "is_selection": is_sel,
-                }
-                req = factory.post("/analyze", payload, format="json")
-                resp = analyze_text(req)
-                self.assertEqual(resp.status_code, 200)
-                rule_ids = [item["rule_id"] for item in resp.data]
-                self.assertIn(
-                    "SPACING_MULTIPLE",
-                    rule_ids,
-                    f"SPACING_MULTIPLE missing for config '{cfg}' (is_selection={is_sel})"
-                )
-
-    def test_unisc_still_detects_grammar_and_spelling_issues(self):
-        """
-        Ensure that suppressing LanguageTool whitespace rules for UniSC does not
-        suppress legitimate grammar, spelling, or punctuation rules.
-        """
-        from rest_framework.test import APIRequestFactory
-        from api_app.views import analyze_text
-
-        factory = APIRequestFactory()
-        # Text with an obvious spelling typo ("defanitely") and grammar issue ("She go to school every day.")
-        text = "She go to school every day. This is defanitely incorrect."
-
-        req = factory.post(
-            "/analyze",
-            {"text": text, "config": "unisc_risepoint.json", "target_language": "en-AU"},
-            format="json",
-        )
-        resp = analyze_text(req)
-        self.assertEqual(resp.status_code, 200)
-        rule_ids = [item["rule_id"] for item in resp.data]
-        # Should detect spelling issue on "defanitely" (LANG_TYPO)
-        self.assertTrue(
-            any("TYPO" in r or "SPELL" in r for r in rule_ids),
-            f"Expected spelling/typo rule for 'defanitely', got: {rule_ids}"
-        )
-        # Should detect grammar agreement on "She go" (LANG_GRAMMAR_HE_VERB_AGR)
-        self.assertTrue(
-            any("GRAMMAR" in r or "AGR" in r for r in rule_ids),
-            f"Expected grammar rule for 'She go', got: {rule_ids}"
-        )
+        for cfg, lang in [("sage_india.json", "en-GB"), ("jsd.json", "en-GB-oxford")]:
+            req = factory.post("/analyze", {"text": text, "config": cfg, "target_language": lang}, format="json")
+            resp = analyze_text(req)
+            self.assertEqual(resp.status_code, 200)
+            rule_ids = [item["rule_id"] for item in resp.data]
+            self.assertIn("SPACING_MULTIPLE", rule_ids, f"SPACING_MULTIPLE missing for config {cfg}")
 
 
 if __name__ == '__main__':

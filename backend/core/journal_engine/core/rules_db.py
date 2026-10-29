@@ -1,10 +1,6 @@
 import os
 import json
-import re
-import copy
 from typing import Dict, Any
-
-_PROFILE_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 def get_configs_dir() -> str:
@@ -27,18 +23,9 @@ def get_configs_dir() -> str:
 
 
 class ProfileDB:
-    @classmethod
-    def clear_cache(cls):
-        """Clears in-memory profile cache."""
-        _PROFILE_CACHE.clear()
-
     @staticmethod
     def load_profile(profile_name: str) -> Dict[str, Any]:
         """Loads a publisher profile JSON configuration."""
-        cache_key = (profile_name or "").strip().lower()
-        if cache_key in _PROFILE_CACHE:
-            return copy.deepcopy(_PROFILE_CACHE[cache_key])
-
         configs_dir = os.path.join(get_configs_dir(), "profiles")
         
         # Support common display names and aliases for supported profiles
@@ -46,7 +33,6 @@ class ProfileDB:
         # and must NOT resolve to 'jsd.json' (Journal of Surgical Dermatology).
         alias_map = {
             "jsd": "jsd.json",
-            "jsd.json": "jsd.json",
             "journal_of_surgical_dermatology": "jsd.json",
             "journal of surgical dermatology": "jsd.json",
             "journal of surgical dermatology (jsd)": "jsd.json",
@@ -55,39 +41,22 @@ class ProfileDB:
             "jesd": "sage_india.json",
             "sage_india": "sage_india.json",
             "sage india": "sage_india.json",
-            "sage_india.json": "sage_india.json",
             "si": "sage_india.json",
             "unisc": "unisc_risepoint.json",
-            "unisc.json": "unisc_risepoint.json",
             "unisc_risepoint": "unisc_risepoint.json",
-            "unisc_risepoint.json": "unisc_risepoint.json",
-            "unisc risepoint": "unisc_risepoint.json",
-            "unisc / risepoint": "unisc_risepoint.json",
-            "unisc risepoint core style guide": "unisc_risepoint.json",
-            "unisc risepoint core style guide.json": "unisc_risepoint.json",
-            "unisc_risepoint_core_style_guide": "unisc_risepoint.json",
-            "unisc_risepoint_core_style_guide.json": "unisc_risepoint.json",
         }
         clean_name = (profile_name or "").strip().lower()
         if clean_name in alias_map:
             resolved_filename = alias_map[clean_name]
+        elif not clean_name.endswith(".json"):
+            resolved_filename = f"{clean_name}.json"
         else:
-            norm = re.sub(r"[\s\-_/]+", " ", clean_name).strip()
-            if norm.startswith("unisc") or "risepoint" in norm:
-                resolved_filename = "unisc_risepoint.json"
-            elif not clean_name.endswith(".json"):
-                resolved_filename = f"{clean_name}.json"
-            else:
-                resolved_filename = profile_name
+            resolved_filename = profile_name
 
         profile_path = os.path.join(configs_dir, resolved_filename)
         
         if not os.path.exists(profile_path):
-            alt_path = os.path.join(get_configs_dir(), resolved_filename)
-            if os.path.exists(alt_path):
-                profile_path = alt_path
-            else:
-                profile_path = os.path.join(configs_dir, "sage_india.json")
+            profile_path = os.path.join(configs_dir, "sage_india.json")
             
         try:
             with open(profile_path, "r", encoding="utf-8") as f:
@@ -101,9 +70,7 @@ class ProfileDB:
                 for k, v in data.items():
                     if k != "extends":
                         merged[k] = v
-                _PROFILE_CACHE[cache_key] = copy.deepcopy(merged)
                 return merged
-            _PROFILE_CACHE[cache_key] = copy.deepcopy(data)
             return data
             
         except Exception as e:
@@ -116,7 +83,6 @@ class ProfileDB:
     @staticmethod
     def save_profile(profile_name: str, profile_data: Dict[str, Any]) -> bool:
         """Saves or updates a publisher profile configuration."""
-        _PROFILE_CACHE.clear()
         configs_dir = os.path.join(get_configs_dir(), "profiles")
         os.makedirs(configs_dir, exist_ok=True)
         profile_path = os.path.join(configs_dir, profile_name)

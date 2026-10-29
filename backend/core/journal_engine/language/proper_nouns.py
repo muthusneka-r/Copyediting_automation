@@ -8,8 +8,7 @@ GrammarHandler to prevent false positive spelling errors on valid names.
 """
 
 import re
-import hashlib
-from typing import Set, Tuple, List, Optional, Dict
+from typing import Set, Tuple, List, Optional
 from journal_engine.dom import DocumentDOM, Paragraph
 
 
@@ -64,14 +63,6 @@ class ProperNounExtractor:
     Operates without hardcoded dictionary names.
     """
 
-    _TEXT_PROPER_NOUNS_CACHE: Dict[str, Tuple[Set[str], Set[str]]] = {}
-    _MAX_TEXT_CACHE_SIZE: int = 16
-
-    @classmethod
-    def clear_cache(cls):
-        """Clears in-memory text proper-noun cache."""
-        cls._TEXT_PROPER_NOUNS_CACHE.clear()
-
     @classmethod
     def extract_document_proper_nouns(
         cls,
@@ -95,25 +86,11 @@ class ProperNounExtractor:
         if dom and dom is not doc_dom:
             cls._extract_from_dom(dom, document_proper_nouns, document_author_names)
 
-        # 3. Process full_text string if available with content-aware bounded caching
+        # 3. Process full_text string if available
         if full_text and full_text.strip():
-            text_hash = hashlib.sha256(full_text.encode("utf-8", errors="ignore")).hexdigest()
-            if text_hash in cls._TEXT_PROPER_NOUNS_CACHE:
-                cached_pns, cached_ans = cls._TEXT_PROPER_NOUNS_CACHE[text_hash]
-                document_proper_nouns.update(cached_pns)
-                document_author_names.update(cached_ans)
-            else:
-                pns_extracted: Set[str] = set()
-                ans_extracted: Set[str] = set()
-                cls._extract_from_text(full_text, pns_extracted, ans_extracted)
-                if len(cls._TEXT_PROPER_NOUNS_CACHE) >= cls._MAX_TEXT_CACHE_SIZE:
-                    cls._TEXT_PROPER_NOUNS_CACHE.pop(next(iter(cls._TEXT_PROPER_NOUNS_CACHE)))
-                cls._TEXT_PROPER_NOUNS_CACHE[text_hash] = (set(pns_extracted), set(ans_extracted))
-                document_proper_nouns.update(pns_extracted)
-                document_author_names.update(ans_extracted)
+            cls._extract_from_text(full_text, document_proper_nouns, document_author_names)
 
         return document_proper_nouns, document_author_names
-
 
     @classmethod
     def _extract_from_dom(
