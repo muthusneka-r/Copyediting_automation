@@ -1,0 +1,21 @@
+{
+  "publisher": "Wiley",
+  "display_name": "Wiley (ACT v6.9.1)",
+  "language_variant": "en-US",
+  "reference_style": "Vancouver",
+  "version": "6.9.1",
+  "require_abstract": false,
+  "require_keywords": false,
+  "require_affiliations": false,
+  "acronym_scope": "document",
+  "numbers_1_9_spelled_out": false,
+  "centuries_spelled_out": true,
+  "heading_case": "title_case",
+  "back_matter_declarations": [],
+  "checkers": [
+    "copy_editing",
+    "style_conventions",
+    "tables_figures",
+    "references"
+  ]
+}

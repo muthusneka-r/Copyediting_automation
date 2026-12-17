@@ -44,6 +44,8 @@ class ProfileDB:
             "si": "sage_india.json",
             "unisc": "unisc_risepoint.json",
             "unisc_risepoint": "unisc_risepoint.json",
+            "wiley": "wiley.json",
+            "wiley_act": "wiley.json",
         }
         clean_name = (profile_name or "").strip().lower()
         if clean_name in alias_map:

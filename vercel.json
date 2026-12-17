@@ -36,11 +36,23 @@
       "dest": "backend/api/journal_api/wsgi.py"
     },
     {
+      "src": "/wiley/formatting",
+      "dest": "backend/api/journal_api/wsgi.py"
+    },
+    {
+      "src": "/wiley/equations",
+      "dest": "backend/api/journal_api/wsgi.py"
+    },
+    {
       "src": "/audit",
       "dest": "backend/api/journal_api/wsgi.py"
     },
     {
       "src": "/finalize",
+      "dest": "backend/api/journal_api/wsgi.py"
+    },
+    {
+      "src": "/finalize-document",
       "dest": "backend/api/journal_api/wsgi.py"
     },
     {

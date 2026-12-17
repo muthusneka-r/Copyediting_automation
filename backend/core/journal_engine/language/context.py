@@ -40,6 +40,8 @@ class ContextScanner:
             # Quote tracking: toggle on odd number of genuine quotation mark characters
             # Ignore apostrophes in possessives and contractions (e.g. Patankar's, don't, it's)
             clean_quotes = re.sub(r"\b\w+['’]\w+\b", "", run.text)
+            # A mark straight after a digit is a prime (4,4'-bipyridine), not a quotation.
+            clean_quotes = re.sub(r"(?<=\d)['’](?=[,\-′'’]|\w)", "", clean_quotes)
             quote_chars = (
                 clean_quotes.count('"')
                 + clean_quotes.count("'")

@@ -1234,3 +1234,13 @@ html, body {
     border-left-color: #94a3b8 !important;
     background: #f8fafc;
 }
+
+/* Wiley review cards */
+#review-container:not(:empty) { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.review-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.review-buttons { display: flex; gap: 6px; }
+.review-context { font-size: 0.75rem; color: #64748b; margin-bottom: 6px; }
+.review-diff { display: flex; gap: 8px; align-items: baseline; margin: 2px 0; }
+.review-label { width: 46px; font-size: 0.7rem; color: #64748b; }
+.review-math { font-family: "Cambria Math", Cambria, serif; font-size: 1rem; overflow-wrap: anywhere; }
+.review-action { display: block; font-size: 0.8rem; margin-top: 6px; }

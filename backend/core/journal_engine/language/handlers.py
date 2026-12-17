@@ -376,6 +376,9 @@ class SpellingHandler(BaseHandler):
         
         # Load publisher-specific vocabulary if available
         publisher_name = (profile or {}).get("publisher", "").lower()
+        if publisher_name == "wiley":
+            # Wiley asks for US spelling, not US word swaps ("flat" is not "apartment").
+            self.vocabulary = {}
         if "unisc" in publisher_name or "risepoint" in publisher_name:
             from journal_engine.core.rules_db import get_configs_dir
             config_dir = os.path.join(get_configs_dir(), "language")
@@ -2447,6 +2450,9 @@ If no changes are needed, omit that paragraph from the output.
 Input JSON:
 {json.dumps(prompt_data, indent=2)}
 """
+            if str((self.profile or {}).get("publisher", "")).lower() == "wiley":
+                from journal_engine.wiley.prompt import WILEY_OVERRIDE
+                prompt += WILEY_OVERRIDE
             max_retries = 3
             batch_success = False
             for attempt in range(max_retries):

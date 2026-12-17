@@ -292,6 +292,10 @@ class RuleEngine:
             self.custom_handlers["CONTRACTION_PERIODS"] = self._handle_unisc_contraction_periods
             self.custom_handlers["DECIMAL_LEADING_ZERO"] = self._handle_unisc_decimal_leading_zero
             self.custom_handlers["POINTS_NOT_MARKS"] = self._handle_unisc_points_not_marks
+        if os.path.basename(self.config_path).lower().startswith("wiley"):
+            # Imported here: the Wiley module imports RuleResult from this one.
+            from journal_engine.wiley.text_rules import HANDLERS as WILEY_HANDLERS
+            self.custom_handlers.update(WILEY_HANDLERS)
 
     def _load_rules(self, path: str) -> List[RuleConfig]:
         try:
@@ -977,18 +981,24 @@ class RuleEngine:
 
         if kw_clean.endswith('.'):
             new_text = para.text.rstrip().rstrip('.')
+            start, old = 0, para.text
+            # Wiley edits only the last word, so it still applies after the semicolon edits.
+            last = re.search(r'[^\s,;]+\.\s*$', para.text)
+            if os.path.basename(self.config_path).lower().startswith("wiley") and last:
+                start, old = last.start(), last.group(0).rstrip()
+                new_text = old.rstrip('.')
             results.append(RuleResult(
                 rule_id="STRUCT_KW_PERIOD",
                 status="Auto-fixed",
                 message="Keywords should not end with a period.",
-                original=para.text,
+                original=old,
                 corrected=new_text,
                 fix_id=str(uuid.uuid4()),
                 para_index=idx,
                 category="Formatting",
                 severity="Warning",
-                char_start=0,
-                char_end=len(para.text)
+                char_start=start,
+                char_end=start + len(old)
             ))
 
         if "STRUCT_KW_COUNT" not in (skip_rules or set()) and (len(kw_list) < 4 or len(kw_list) > 8):

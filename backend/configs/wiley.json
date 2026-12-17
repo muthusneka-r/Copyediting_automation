@@ -1,0 +1,393 @@
+{
+  "publisher": "Wiley",
+  "version": "6.9.1",
+  "require_abstract": false,
+  "require_keywords": false,
+  "rules": [
+    {
+      "rule_id": "WILEY_MULTIPLE_SPACES",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a single space between words."
+    },
+    {
+      "rule_id": "WILEY_SPACE_BEFORE_PUNCT",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "No space before punctuation."
+    },
+    {
+      "rule_id": "WILEY_UNIT_SPACE",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a thin space between a number and its SI unit (Wiley style sheet)."
+    },
+    {
+      "rule_id": "WILEY_UNIT_SPACE_SECONDS",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a thin space between a number and its SI unit (Wiley style sheet)."
+    },
+    {
+      "rule_id": "WILEY_STATE_SYMBOLS",
+      "category": "Symbols",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Close up state symbols and formulae, e.g. Cu²⁺(aq), H₂O(l)."
+    },
+    {
+      "rule_id": "WILEY_REACTION_ARROW_SPACE",
+      "category": "Symbols",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a thin space on each side of a reaction arrow."
+    },
+    {
+      "rule_id": "WILEY_MULTIPLICATION",
+      "category": "Symbols",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a multiplication sign with thin spaces, e.g. 8 × 8."
+    },
+    {
+      "rule_id": "WILEY_PERCENT_WORD",
+      "category": "Symbols",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use the % symbol with numerals."
+    },
+    {
+      "rule_id": "WILEY_PERCENT_SPACE",
+      "category": "Symbols",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "No space before %."
+    },
+    {
+      "rule_id": "WILEY_PERCENT_RANGE",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not repeat the unit in a range, e.g. 30–100%."
+    },
+    {
+      "rule_id": "WILEY_RANGE_EN_DASH",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use an en dash in number ranges (ACT 3, style sheet)."
+    },
+    {
+      "rule_id": "WILEY_PAGE_RANGE",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use an en dash in page ranges."
+    },
+    {
+      "rule_id": "WILEY_THOUSANDS",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Thousand separators: 1000; 12 000 (thin space)."
+    },
+    {
+      "rule_id": "WILEY_NUMBER_WORDS",
+      "category": "Numbers & Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Spell out whole numbers one to nine (not with units, times or durations)."
+    },
+    {
+      "rule_id": "WILEY_DECADES",
+      "category": "Dates",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "No apostrophe in decades, e.g. 1960s."
+    },
+    {
+      "rule_id": "WILEY_EG_IE_COMMA",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Follow e.g. and i.e. with a comma."
+    },
+    {
+      "rule_id": "WILEY_VS",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Write 'vs.' with a period."
+    },
+    {
+      "rule_id": "WILEY_ET_AL",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Write 'et al.' with a period."
+    },
+    {
+      "rule_id": "WILEY_NON_PREFIX",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Keep hyphens to a minimum: 'nonlinear', not 'non-linear' (ACT 3.2)."
+    },
+    {
+      "rule_id": "WILEY_CO_PREFIX",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "'cooperate' and 'coordinate' are closed up (ACT 3.2)."
+    },
+    {
+      "rule_id": "WILEY_IN_SITU",
+      "category": "Typography",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "'in situ' and 'ex situ' are two words, set in roman."
+    },
+    {
+      "rule_id": "WILEY_PRIME",
+      "category": "Symbols",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use the prime symbol in chemical names, e.g. 4,4′-."
+    },
+    {
+      "rule_id": "WILEY_CURLY_QUOTES",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use curly double quotation marks."
+    },
+    {
+      "rule_id": "WILEY_DOI",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Write DOIs as https://doi.org/ links."
+    },
+    {
+      "rule_id": "WILEY_CITATION_FORMAT",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Citation style: [32,33]; [2–10]."
+    },
+    {
+      "rule_id": "SERIAL_COMMA",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use the serial comma."
+    },
+    {
+      "rule_id": "WILEY_HEADING_TITLE_CASE",
+      "category": "Structure",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Numbered headings take title case; minor words are lowercase."
+    },
+    {
+      "rule_id": "WILEY_CAPTION_PERIOD",
+      "category": "Structure",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Figure and table captions take an end period."
+    },
+    {
+      "rule_id": "WILEY_AFFILIATION",
+      "category": "Structure",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Affiliations: delete postal codes; no end period."
+    },
+    {
+      "rule_id": "WILEY_CORRESPONDING_AUTHOR",
+      "category": "Structure",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Label the address line '*Corresponding author:'."
+    },
+    {
+      "rule_id": "WILEY_AQ_PAGE_XREF",
+      "category": "Author Query",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Page cross-reference (ACT 1.60)."
+    },
+    {
+      "rule_id": "WILEY_AQ_VAGUE_XREF",
+      "category": "Author Query",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Unnumbered cross-reference (ACT 1.60)."
+    },
+    {
+      "rule_id": "WILEY_AQ_UNPUBLISHED",
+      "category": "Author Query",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Unpublished reference (ACT 15.2.8)."
+    },
+    {
+      "rule_id": "WILEY_AQ_ACCESS_DATE",
+      "category": "Author Query",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Missing access date (ACT 15.2.9)."
+    },
+    {
+      "rule_id": "WILEY_FIGURE",
+      "category": "Style",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Write “Figure”, not “Fig.” (project style sheet)."
+    },
+    {
+      "rule_id": "WILEY_US_FORMS",
+      "category": "Spelling",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use the US form (toward, acknowledgments)."
+    },
+    {
+      "rule_id": "WILEY_FOLD",
+      "category": "Style",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Write “twofold” to “ninefold”, and “1.7-fold” with a hyphen."
+    },
+    {
+      "rule_id": "WILEY_CENTURY",
+      "category": "Style",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Spell out centuries (“twenty-first century”)."
+    },
+    {
+      "rule_id": "WILEY_EM_DASH",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Close up em dashes."
+    },
+    {
+      "rule_id": "WILEY_NESTED_PARENTHESES",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use square brackets inside parentheses."
+    },
+    {
+      "rule_id": "WILEY_KEYWORDS",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Separate keywords with semicolons."
+    },
+    {
+      "rule_id": "WILEY_LABEL_RANGE",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use an en dash in number ranges."
+    },
+    {
+      "rule_id": "WILEY_AUTHOR_AND",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "No “and” before the last author."
+    },
+    {
+      "rule_id": "WILEY_KEYWORD_CAPITAL",
+      "category": "Capitalization",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Start each keyword with a capital."
+    },
+    {
+      "rule_id": "WILEY_PART_LABELS",
+      "category": "Figures",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Part labels are lowercase; cite as Figure 1.4a,b."
+    },
+    {
+      "rule_id": "WILEY_EQ_CITATION",
+      "category": "Equations",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Cite equations as Eq. (2.1)."
+    },
+    {
+      "rule_id": "WILEY_UNIT_REPEAT",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not repeat the unit in a range."
+    },
+    {
+      "rule_id": "WILEY_WORD_PAIR_DASH",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use an en dash between words of equal weight."
+    },
+    {
+      "rule_id": "WILEY_REF_AUTHOR_AND",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Separate reference authors with commas, without “and”."
+    },
+    {
+      "rule_id": "WILEY_REF_JOURNAL",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Abbreviate the journal name."
+    },
+    {
+      "rule_id": "WILEY_REF_VOLUME",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "No leading zero in a volume number."
+    },
+    {
+      "rule_id": "WILEY_BONDS",
+      "category": "Equations",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use ─ for a single bond and ═ for a double bond."
+    },
+    {
+      "rule_id": "WILEY_SENTENCE_CASE",
+      "category": "Capitalization",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Captions and table headings are in sentence case. Please check."
+    },
+    {
+      "rule_id": "WILEY_REF_YEAR",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Put commas around the year."
+    },
+    {
+      "rule_id": "WILEY_REF_PERIOD",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "End a reference with a period."
+    }
+  ]
+}

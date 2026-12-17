@@ -376,6 +376,8 @@ def _resolve_profile_config(name: str | None = None) -> str:
         "si": "sage_india.json",
         "unisc": "unisc_risepoint.json",
         "unisc_risepoint": "unisc_risepoint.json",
+        "wiley": "wiley.json",
+        "wiley_act": "wiley.json",
     }
     clean = (name or "").strip().lower()
     if clean in alias_map:
@@ -1112,6 +1114,14 @@ def finalize_document(request):
             config_name=config,
             gemini_handler=gemini_handler
         )
+        paragraphs = request.data.get("paragraphs") if isinstance(request.data, dict) else None
+        if config == "wiley.json" and isinstance(paragraphs, list) and len(paragraphs) <= 20000:
+            from journal_engine.wiley.document_checks import check_document
+            from journal_engine.wiley.links import check_links
+            texts = [p if isinstance(p, str) else "" for p in paragraphs]
+            extra = check_document(texts) + check_links(texts)
+            # A copy: the tracker's cached result stays as it was.
+            result = {**result, "issues": list(result.get("issues") or []) + extra}
         return Response(result)
     except Exception as exc:
         return Response(
@@ -1174,3 +1184,46 @@ def import_analysis_cache(request):
     except Exception as exc:
         return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+
+@api_view(["POST"])
+@parser_classes([JSONParser])
+def wiley_formatting(request):
+    """JSON { paragraphs: [text] } -> { actions: [...] }; see wiley/formatting.py."""
+    from journal_engine.wiley.formatting import find_formatting
+
+    paragraphs = request.data.get("paragraphs") if isinstance(request.data, dict) else None
+    if not isinstance(paragraphs, list) or len(paragraphs) > 20000:
+        return Response({"error": "paragraphs must be a list"}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"actions": find_formatting([p if isinstance(p, str) else "" for p in paragraphs])})
+
+
+@api_view(["POST"])
+@parser_classes([JSONParser])
+def wiley_equations(request):
+    """
+    Wiley equation styling for the Word add-in.
+    Accepts: JSON { items: [{ index, ooxml }] }
+    Returns: { results: [{ index, changes, queries, ooxml }] }
+    """
+    from journal_engine.wiley.math_style import fix_ooxml
+
+    items = request.data.get("items") if isinstance(request.data, dict) else None
+    if not isinstance(items, list) or len(items) > 200:
+        return Response({"error": "items must be a list of at most 200 entries"},
+                        status=status.HTTP_400_BAD_REQUEST)
+
+    results = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("ooxml"), str):
+            continue
+        try:
+            fixed = fix_ooxml(item["ooxml"])
+        except Exception as exc:
+            logger.warning("Equation styling failed for paragraph %s: %s", item.get("index"), exc)
+            results.append({"index": item.get("index"), "changes": [], "queries": [],
+                            "ooxml": None, "error": "Could not read this equation."})
+            continue
+        if not fixed["changes"]:
+            fixed["ooxml"] = None
+        results.append({"index": item.get("index"), **fixed})
+    return Response({"results": results})

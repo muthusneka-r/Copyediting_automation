@@ -790,6 +790,10 @@ Office.onReady(function(info) {
     if (btnAnalyze)   btnAnalyze.addEventListener('click', analyzeEntireDocument);
     if (btnAnalyzeSelection) btnAnalyzeSelection.addEventListener('click', analyzeSelection);
     if (btnAcceptAll) btnAcceptAll.addEventListener('click', acceptAll);
+    var btnEquations = document.getElementById('btn-equations');
+    if (btnEquations)  btnEquations.addEventListener('click', checkEquations);
+    var btnFormatting = document.getElementById('btn-formatting');
+    if (btnFormatting) btnFormatting.addEventListener('click', checkFormatting);
     if (btnClear)     btnClear.addEventListener('click', clearAll);
 
     // Start listening for Word selection changes (Navigation pane → Card)
@@ -881,7 +885,8 @@ function setLanguage(lang) {
         var labelMap = {
             'en-GB-oxford': '🇬🇧 British (Oxford -ize)',
             'en-GB':        '🇬🇧 British (SI)',
-            'en-AU':        '🇦🇺 Australian (Macquarie)'
+            'en-AU':        '🇦🇺 Australian (Macquarie)',
+            'en-US':        '🇺🇸 American (Merriam-Webster)'
         };
         display.textContent = labelMap[lang] || lang;
     }
@@ -893,11 +898,13 @@ function setLanguage(lang) {
 function setProfile(profile) {
     currentProfile = profile;
     window.currentProfile = profile;
+    startWileyTracking();
     
     var langMap = {
         'sage_india.json':      'en-GB',
         'jsd.json':             'en-GB-oxford',
-        'unisc_risepoint.json': 'en-AU'
+        'unisc_risepoint.json': 'en-AU',
+        'wiley.json':           'en-US'
     };
     var targetLang = langMap[profile] || 'en-GB';
     setLanguage(targetLang);
@@ -907,10 +914,16 @@ function setProfile(profile) {
         var subtitleMap = {
             'sage_india.json':      'SI Style Guide Copyeditor',
             'jsd.json':             'Journal of Surgical Dermatology (JSD) Copyeditor',
-            'unisc_risepoint.json': 'UniSC / Risepoint Copyeditor'
+            'unisc_risepoint.json': 'UniSC / Risepoint Copyeditor',
+            'wiley.json':           'Wiley (ACT) Copyeditor'
         };
         subtitle.textContent = subtitleMap[profile] || 'SI Style Guide Copyeditor';
     }
+    var btnEquations = document.getElementById('btn-equations');
+    if (btnEquations) btnEquations.style.display = isWiley() ? '' : 'none';
+    var btnFormatting = document.getElementById('btn-formatting');
+    if (btnFormatting) btnFormatting.style.display = isWiley() ? '' : 'none';
+    clearReview();
     var select = document.getElementById('profile-select');
     if (select && select.value !== profile) {
         select.value = profile;
@@ -931,6 +944,7 @@ function saveApiKey(val) {
 
 // ── Clear ────────────────────────────────────────────────
 function clearAll() {
+    clearReview();
     canonicalIssueStore.clear();
     currentSessionId = '';
     activeCardIndex = -1;
@@ -941,7 +955,7 @@ function clearAll() {
     setStatus('Configure checks above, then click Analyze Entire Document.');
 
     // Clear highlights from the document
-    Word.run(async function(context) {
+    if (!isWiley()) Word.run(async function(context) {
         var paragraphs = context.document.body.paragraphs;
         paragraphs.load('text');
         await context.sync();
@@ -958,7 +972,8 @@ function getStandardDisplayName(profile) {
     var map = {
         'sage_india.json': 'Sage India',
         'jsd.json': 'Journal of Surgical Dermatology',
-        'unisc_risepoint.json': 'UniSC / Risepoint'
+        'unisc_risepoint.json': 'UniSC / Risepoint',
+        'wiley.json': 'Wiley'
     };
     return map[profile] || (profile ? profile.replace('.json', '') : 'Journal Standard');
 }
@@ -1129,6 +1144,7 @@ function withTimeout(promise, ms, timeoutMsg) {
 
 // ── Analyze Entire Document ──────────────────────────────
 async function analyzeEntireDocument() {
+    await startWileyTracking();
     showLoader('Reading complete document…');
     setStatus('Reading complete document…');
 
@@ -1302,7 +1318,9 @@ async function analyzeEntireDocument() {
         var finRes = await sendBatchWithRetry(API_BASE + '/finalize-document', {
             session_id: sessionId,
             config: configName,
-            doc_fingerprint: currentDocFingerprint
+            doc_fingerprint: currentDocFingerprint,
+            // Wiley checks across the whole document need every paragraph in order.
+            paragraphs: isWiley() ? wileyParagraphList(paragraphsData, totalParasInWord) : undefined
         }, 2, 1000);
 
         var allIncomingIssues = verifiedBatchIssues.slice();
@@ -1320,6 +1338,7 @@ async function analyzeEntireDocument() {
             docValidationStatus = 'validated';
         }
 
+        allIncomingIssues = await dropObjectSpacing(allIncomingIssues);
         canonicalIssueStore.reconcileFullDocument(allIncomingIssues);
         syncIssuesFromStore();
 
@@ -1358,6 +1377,7 @@ async function analyzeEntireDocument() {
 
 // ── Analyze Selection ────────────────────────────────────
 async function analyzeSelection() {
+    await startWileyTracking();
     showLoader('Reading selected text…');
     setStatus('Reading selected text…');
 
@@ -1500,6 +1520,7 @@ async function analyzeSelection() {
 
         var rawParas = selectedParasData.map(function(p) { return p.cleanText; });
         var analyzedIndices = selectedParasData.map(function(p) { return p.globalIndex; });
+        verifiedSelectionIssues = await dropObjectSpacing(verifiedSelectionIssues);
         canonicalIssueStore.addOrUpdateSelection(verifiedSelectionIssues, analyzedIndices, rawParas);
         syncIssuesFromStore();
 
@@ -1616,6 +1637,12 @@ function updateSummaryBar() {
 }
 
 function syncIssuesFromStore() {
+    // "Citation verified" is not something to fix, so Wiley editors are not shown it.
+    if (isWiley()) {
+        canonicalIssueStore.issues.forEach(function(issue, key) {
+            if (issue.rule_id === 'REF_CITATION_RESOLVED') canonicalIssueStore.issues.delete(key);
+        });
+    }
     currentIssues = canonicalIssueStore.getAllIssues();
     window.currentIssues = currentIssues;
     updateCategoryCounts();
@@ -1632,7 +1659,7 @@ function syncIssuesFromStore() {
 
 // ── Highlight ────────────────────────────────────────────
 async function highlightIssues(context, issues, targetParagraphs) {
-    if (!issues || issues.length === 0 || !targetParagraphs) return;
+    if (!issues || issues.length === 0 || !targetParagraphs || isWiley()) return;
     try {
         targetParagraphs.load('items');
         await context.sync();
@@ -1668,7 +1695,7 @@ async function highlightIssues(context, issues, targetParagraphs) {
 }
 
 function clearIssueHighlight(issue) {
-    if (!issue) return;
+    if (!issue || isWiley()) return;
     var idx = issue.global_para_index !== undefined ? issue.global_para_index : issue.para_index;
     if (idx === undefined || idx < 0) return;
     try {
@@ -1829,6 +1856,9 @@ function createIssueCard(issue, index, isDocLevel) {
         if (issue.original && !isDocLevel) {
             actionsHtml += '<button class="btn-action edit" data-action="edit" data-key="' + escAttr(key) + '" data-index="' + index + '">✎ Edit</button>';
         }
+        if (isWiley() && !isDocLevel && isAuthorQueryRule(issue)) {
+            actionsHtml += '<button class="btn-action edit" data-action="comment" data-key="' + escAttr(key) + '">💬 Add comment</button>';
+        }
         actionsHtml += '<button class="btn-action resolve" data-action="resolve" data-key="' + escAttr(key) + '" data-index="' + index + '">✔ Resolve</button>';
         actionsHtml += '<button class="btn-action dismiss" data-action="dismiss" data-key="' + escAttr(key) + '" data-index="' + index + '">✕ Dismiss</button>';
     }
@@ -1864,6 +1894,7 @@ function createIssueCard(issue, index, isDocLevel) {
             var idx = parseInt(btn.getAttribute('data-index'), 10);
             if (action === 'accept') applyFixByKey(k, idx);
             if (action === 'edit') editFix(idx);
+            if (action === 'comment') addQueryComment(k);
             if (action === 'resolve') resolveIssueByKey(k);
             if (action === 'dismiss' || action === 'ignore') dismissIssueByKey(k);
             if (action === 'reopen') reopenIssueByKey(k);
@@ -2380,6 +2411,7 @@ async function navigateToIssue(index) {
 async function applyFixByKey(key, index) {
     var issue = canonicalIssueStore.getIssue(key) || (index !== undefined ? currentIssues[index] : null);
     if (!issue || !issue.corrected) return;
+    var applied = true;
     try {
         await Word.run(async function(context) {
             var paragraphs = context.document.body.paragraphs;
@@ -2395,7 +2427,10 @@ async function applyFixByKey(key, index) {
             targetPara.load('text');
             await context.sync();
 
-            if (issue.original && issue.original.length > 250) {
+            if (isWiley()) {
+                enableTrackChanges(context);
+                applied = await applyWileyFix(context, targetPara, issue);
+            } else if (issue.original && issue.original.length > 250) {
                 targetPara.insertText(issue.corrected, Word.InsertLocation.replace);
                 targetPara.font.highlightColor = null;
             } else {
@@ -2419,6 +2454,10 @@ async function applyFixByKey(key, index) {
             await context.sync();
         });
 
+        if (!applied) {
+            setStatus('⚠️ Not applied: the text was not found, or it is inside an equation. Please edit it in Word.');
+            return;
+        }
         canonicalIssueStore.setIssueStatus(key, 'resolved', { resolved_by: 'fix_applied' });
         if (docValidationStatus === 'validated') {
             docValidationStatus = 'stale';
@@ -2527,6 +2566,7 @@ async function acceptAll() {
 
             var total = fixable.length;
             var applied = 0;
+            if (isWiley()) enableTrackChanges(context);
 
             for (var pidx in byPara) {
                 pidx = parseInt(pidx, 10);
@@ -2542,7 +2582,12 @@ async function acceptAll() {
                     applied++;
                     showLoader('Applying fix ' + applied + ' of ' + total + '…');
 
-                    if (issue.original && issue.original.length > 250) {
+                    if (isWiley()) {
+                        fixes[k].done = await applyWileyFix(context, para, issue);
+                        await context.sync();
+                        para.load('text');
+                        await context.sync();
+                    } else if (issue.original && issue.original.length > 250) {
                         para.insertText(issue.corrected, Word.InsertLocation.replace);
                         para.font.highlightColor = null;
                     } else {
@@ -2557,6 +2602,12 @@ async function acceptAll() {
             await context.sync();
         });
 
+        var notApplied = 0;
+        if (isWiley()) {
+            notApplied = fixable.filter(function(f) { return !f.done; }).length;
+            fixable = fixable.filter(function(f) { return f.done; });
+        }
+
         fixable.forEach(function(f) {
             canonicalIssueStore.setIssueStatus(f.key, 'resolved', { resolved_by: 'batch_accept' });
             logAudit(f.issue, 'ACCEPTED', f.issue.corrected);
@@ -2570,6 +2621,7 @@ async function acceptAll() {
         syncIssuesFromStore();
 
         var summaryParts = ['✅ ' + fixable.length + ' fix(es) applied.'];
+        if (notApplied > 0) summaryParts.push(notApplied + ' could not be applied (edit these in Word).');
         if (manualOnly > 0) summaryParts.push(manualOnly + ' issue(s) require manual review.');
         setStatus(summaryParts.join(' '));
 
@@ -2581,6 +2633,554 @@ async function acceptAll() {
         console.error(e);
         setStatus('Error during batch accept: ' + e.message);
     }
+}
+
+// ── Wiley (ACT) support ──────────────────────────────────
+function isWiley() {
+    return String(currentProfile || '').indexOf('wiley') === 0;
+}
+
+function supportsWordApi14() {
+    return !!(Office.context.requirements && Office.context.requirements.isSetSupported('WordApi', '1.4'));
+}
+
+// Wiley live files are edited with Track Changes on.
+function enableTrackChanges(context) {
+    if (supportsWordApi14()) context.document.changeTrackingMode = 'TrackAll';
+}
+
+function wileyParagraphList(paragraphsData, total) {
+    var list = [];
+    for (var i = 0; i < total; i++) list.push('');
+    paragraphsData.forEach(function(p) { list[p.globalIndex] = p.rawText; });
+    return list;
+}
+
+// Track Changes "For Everyone" from the moment Wiley work starts, so hand edits are tracked too.
+async function startWileyTracking() {
+    if (!isWiley() || typeof Word === 'undefined') return;
+    try {
+        await Word.run(async function(context) {
+            enableTrackChanges(context);
+            await context.sync();
+        });
+    } catch (e) {
+        console.warn(e);
+        setStatus('Could not turn on Track Changes. Please turn it on (For Everyone) before editing.');
+    }
+}
+
+function isAuthorQueryRule(issue) {
+    var rule = String(issue.rule_id || '');
+    return rule.indexOf('WILEY_AQ_') === 0 || rule === 'AUTHOR_QUERY';
+}
+
+/**
+ * Replaces only the characters that differ, so superscripts, subscripts and italics
+ * around them survive. Returns false (and changes nothing) for equation text.
+ */
+// Equations, MathType objects and pictures are invisible in paragraph.text.
+function hasEmbeddedObject(ooxml) {
+    return /<(m:oMath|w:object|w:drawing|w:pict)[\s>\/]/.test(ooxml);
+}
+
+// An object reads as blank text, so it looks like a double space or a space before punctuation.
+async function dropObjectSpacing(issues) {
+    var spacing = function(i) {
+        return (i.rule_id === 'WILEY_MULTIPLE_SPACES' || i.rule_id === 'WILEY_SPACE_BEFORE_PUNCT') &&
+            i.global_para_index >= 0;
+    };
+    if (!isWiley() || !issues.some(spacing)) return issues;
+    try {
+        var blocked = {};
+        await Word.run(async function(context) {
+            var paragraphs = context.document.body.paragraphs;
+            paragraphs.load('text');
+            await context.sync();
+            var read = {};
+            issues.filter(spacing).forEach(function(i) {
+                var p = paragraphs.items[i.global_para_index];
+                if (p && !read[i.global_para_index]) read[i.global_para_index] = p.getOoxml();
+            });
+            await context.sync();
+            Object.keys(read).forEach(function(k) {
+                var body = read[k].value.split('<w:body>')[1] || read[k].value;
+                if (hasEmbeddedObject(body.split('</w:body>')[0])) blocked[k] = true;
+            });
+        });
+        return issues.filter(function(i) { return !spacing(i) || !blocked[i.global_para_index]; });
+    } catch (e) {
+        // If the paragraphs cannot be checked, hide spacing findings rather than risk an object.
+        console.warn('Could not check for embedded objects:', e);
+        return issues.filter(function(i) { return !spacing(i); });
+    }
+}
+
+async function applyWileyFix(context, para, issue) {
+    var range = await findExactRange(context, para, issue);
+    if (!range) return false;
+    range.load('text');
+    var ooxml = range.getOoxml();
+    await context.sync();
+    var body = ooxml.value.split('<w:body>')[1] || ooxml.value;
+    if (hasEmbeddedObject(body.split('</w:body>')[0])) return false;
+
+    var before = range.text;
+    var plain = function(t) {
+        return String(t || '').trim().toLowerCase()
+            .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-');
+    };
+    if (plain(before) !== plain(issue.original)) return false;
+    var after = (issue.corrected || '').trim();
+    if (before === after) return true;
+
+    var start = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start++;
+    var tail = 0;
+    while (tail < before.length - start && tail < after.length - start &&
+           before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+
+    var chars = range.search('?', { matchWildcards: true });
+    chars.load('items');
+    await context.sync();
+    if (chars.items.length !== before.length) {
+        range.insertText(after, 'Replace');
+        return true;
+    }
+
+    var end = before.length - tail;            // first unchanged character of the tail
+    var middle = after.slice(start, after.length - tail);
+    if (end > start) {
+        chars.items[start].expandTo(chars.items[end - 1]).insertText(middle, 'Replace');
+    } else if (start > 0) {
+        chars.items[start - 1].insertText(middle, 'After');
+    } else {
+        chars.items[0].insertText(middle, 'Before');
+    }
+    return true;
+}
+
+async function addQueryComment(key) {
+    var issue = canonicalIssueStore.getIssue(key);
+    if (!issue) return;
+    if (!supportsWordApi14()) {
+        setStatus('This version of Word cannot add comments from an add-in. Please add the query by hand.');
+        return;
+    }
+    var query = String(issue.message || '').replace(/^(AU|Author):\s*/, 'AU: ');
+    if (query.indexOf('AU: ') !== 0) query = 'AU: ' + query;
+    try {
+        var added = false;
+        var author = '';
+        await Word.run(async function(context) {
+            var paragraphs = context.document.body.paragraphs;
+            paragraphs.load('text');
+            await context.sync();
+            var para = findTargetParagraph(paragraphs, issue);
+            if (!para) return;
+            var range = issue.original ? await findExactRange(context, para, issue) : null;
+            var comment = (range || para.getRange('Content')).insertComment(query);
+            comment.load('authorName');
+            await context.sync();
+            author = comment.authorName || '';
+            added = true;
+        });
+        if (!added) {
+            setStatus('⚠️ Could not find the text for this query.');
+            return;
+        }
+        canonicalIssueStore.setIssueStatus(key, 'resolved', { resolved_by: 'query_added' });
+        logAudit(issue, 'QUERY_ADDED', query);
+        syncIssuesFromStore();
+        // An add-in cannot set the author name, only report it.
+        if (isWiley() && author && author !== 'CE') {
+            setStatus('⚠️ Comment added as "' + author + '". In Word, File > Options > General: set User name to CE and tick "Always use these values".');
+        }
+    } catch (e) {
+        console.error(e);
+        setStatus('Could not add the comment: ' + (e.message || e));
+    }
+}
+
+// Runs one Word step. A failure is recorded with its cause and does not stop the rest.
+async function wordStep(context, label, queue, problems) {
+    try {
+        var value = queue();
+        await context.sync();
+        return { ok: true, value: value };
+    } catch (e) {
+        var where = e.debugInfo && e.debugInfo.errorLocation ? ' at ' + e.debugInfo.errorLocation : '';
+        console.warn(label, e, e.debugInfo);
+        problems.push(label + ' (' + (e.code || e.message) + where + ')');
+        return { ok: false };
+    }
+}
+
+// ── Wiley: review formatting changes before they are made ────────────────
+// Nothing in the document is edited until the copyeditor presses Apply.
+var wileyReview = { title: '', note: '', cards: [] };
+
+async function loadParagraphs(context) {
+    var paragraphs = context.document.body.paragraphs;
+    paragraphs.load('text');
+    await context.sync();
+    return paragraphs.items;
+}
+
+// The paragraph a card was made from, even if paragraphs were added above it since.
+function cardParagraph(items, card) {
+    if (items[card.index] && items[card.index].text === card.text) return items[card.index];
+    var same = items.filter(function(p) { return p.text === card.text; });
+    return same.length === 1 ? same[0] : null;
+}
+
+async function postJson(path, body) {
+    var response = await fetch(API_BASE + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    if (!response.ok) throw new Error('Server returned ' + response.status);
+    return response.json();
+}
+
+function wordError(e) {
+    return (e.message || e) +
+        (e.debugInfo && e.debugInfo.errorLocation ? ' at ' + e.debugInfo.errorLocation : '');
+}
+
+function segmentsHtml(segments) {
+    return (segments || []).map(function(s) {
+        return s[1] ? '<i>' + escHtml(s[0]) + '</i>' : escHtml(s[0]);
+    }).join('');
+}
+
+async function checkEquations() {
+    var button = document.getElementById('btn-equations');
+    if (button) button.disabled = true;
+    setStatus('Checking equations…');
+    var problems = [], cards = [], total = 0;
+    try {
+        await Word.run(async function(context) {
+            var items = await loadParagraphs(context);
+            var request = function(i) { return { index: i, ooxml: items[i].getOoxml() }; };
+            var found = [], unread = 0;
+            // Read every paragraph's OOXML. If a chunk fails, read it one paragraph at a time.
+            for (var first = 0; first < items.length; first += 20) {
+                var last = Math.min(first + 20, items.length);
+                var chunk = await wordStep(context, 'reading paragraphs', function() {
+                    var list = [];
+                    for (var i = first; i < last; i++) list.push(request(i));
+                    return list;
+                }, []);
+                var read = chunk.ok ? chunk.value : [];
+                if (!chunk.ok) {
+                    for (var k = first; k < last; k++) {
+                        var one = await wordStep(context, 'reading', function() { return request(k); }, []);
+                        if (one.ok) read.push(one.value); else unread++;
+                    }
+                }
+                read.forEach(function(p) {
+                    if (p.ooxml.value.indexOf('<m:oMath') !== -1) found.push(p);
+                });
+                setStatus('Checking equations… paragraph ' + last + ' of ' + items.length);
+            }
+            if (unread) problems.push(unread + ' paragraph(s) could not be read');
+            total = found.length;
+
+            for (var n = 0; n < found.length; n++) {
+                var index = found[n].index;
+                var result = (await postJson('/wiley/equations',
+                    { items: [{ index: index, ooxml: found[n].ooxml.value }] })).results[0];
+                if (!result) continue;
+                if (result.error) problems.push('paragraph ' + (index + 1) + ': ' + result.error);
+                if (result.ooxml || result.queries.length) {
+                    cards.push({
+                        kind: 'equation', index: index, text: items[index].text,
+                        changes: result.ooxml ? result.changes : [], queries: result.queries.map(function(q) {
+                            return { text: q, added: false };
+                        })
+                    });
+                }
+            }
+        });
+
+        wileyReview = {
+            title: 'Equations',
+            note: total ? total + ' paragraph(s) with Word equations checked.' : '',
+            cards: cards
+        };
+        renderReview();
+        var message = !total ? 'No Word equations found in this document.'
+            : (cards.length ? cards.length + ' equation paragraph(s) to review. Nothing has been changed yet.'
+                            : total + ' equation paragraph(s) checked. No changes needed.');
+        if (problems.length) message += ' Problems: ' + problems.slice(0, 3).join(' | ');
+        setStatus(message);
+    } catch (e) {
+        console.error(e);
+        setStatus('Error checking equations: ' + wordError(e));
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+// The exact characters an action is about, or null.
+async function actionRange(context, paragraph, action) {
+    var whole = paragraph.search(action.find, { matchCase: true });
+    whole.load('items');
+    await context.sync();
+    var range = whole.items[action.nth];
+    if (!range) return null;
+    if (action.sub) {
+        var parts = range.search(action.sub, { matchCase: true });
+        parts.load('items');
+        await context.sync();
+        range = parts.items[action.sub_nth];
+    }
+    if (!range) return null;
+    range.load('font/italic,font/subscript,font/superscript');
+    await context.sync();
+    return range;
+}
+
+// False when the document is already right, or the action does not apply to it.
+function actionNeeded(action, font) {
+    if (action.only_superscript) return font.superscript === true;
+    return Object.keys(action.format).some(function(k) { return font[k] !== action.format[k]; });
+}
+
+async function checkFormatting() {
+    var button = document.getElementById('btn-formatting');
+    if (button) button.disabled = true;
+    setStatus('Checking formatting…');
+    var cards = [];
+    try {
+        await Word.run(async function(context) {
+            var items = await loadParagraphs(context);
+            var actions = (await postJson('/wiley/formatting',
+                { paragraphs: items.map(function(p) { return p.text; }) })).actions;
+            var byParagraph = {};
+            for (var i = 0; i < actions.length; i++) {
+                var action = actions[i];
+                if (!items[action.index]) continue;
+                var range = await actionRange(context, items[action.index], action);
+                if (!range || !actionNeeded(action, range.font)) continue;
+                var card = byParagraph[action.index];
+                if (!card) {
+                    card = byParagraph[action.index] = {
+                        kind: 'formatting', index: action.index, text: items[action.index].text,
+                        actions: [], queries: []
+                    };
+                    cards.push(card);
+                }
+                action.checked = true;
+                card.actions.push(action);
+                if (i % 20 === 0) setStatus('Checking formatting… ' + i + ' of ' + actions.length);
+            }
+        });
+        cards.sort(function(a, b) { return a.index - b.index; });
+        wileyReview = { title: 'Formatting', note: '', cards: cards };
+        renderReview();
+        setStatus(cards.length ? cards.length + ' paragraph(s) to review. Nothing has been changed yet.'
+                               : 'No formatting changes needed.');
+    } catch (e) {
+        console.error(e);
+        setStatus('Error checking formatting: ' + wordError(e));
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+async function trackedEdit(card, edit) {
+    var done = false;
+    await Word.run(async function(context) {
+        if (!supportsWordApi14()) throw new Error('Track Changes could not be turned on, so nothing was edited.');
+        enableTrackChanges(context);
+        await context.sync();
+        var paragraph = cardParagraph(await loadParagraphs(context), card);
+        if (!paragraph) throw new Error('This paragraph has changed since the check. Run the check again.');
+        await edit(context, paragraph);
+        await context.sync();
+        done = true;
+    });
+    return done;
+}
+
+async function applyReviewCard(card) {
+    if (card.state) return;
+    card.state = 'applying';
+    renderReview();
+    try {
+        await trackedEdit(card, async function(context, paragraph) {
+            if (card.kind === 'equation') {
+                var ooxml = paragraph.getOoxml();
+                await context.sync();
+                var result = (await postJson('/wiley/equations',
+                    { items: [{ index: card.index, ooxml: ooxml.value }] })).results[0];
+                if (result && result.ooxml) paragraph.getRange('Content').insertOoxml(result.ooxml, 'Replace');
+                return;
+            }
+            // Find every range before editing: replacing a marker changes the later counts.
+            var targets = [];
+            var chosen = card.actions.filter(function(a) { return a.checked; });
+            for (var i = 0; i < chosen.length; i++) {
+                var range = await actionRange(context, paragraph, chosen[i]);
+                if (!range) throw new Error('Could not find “' + chosen[i].find + '”. Run the check again.');
+                targets.push({ action: chosen[i], range: range });
+            }
+            targets.forEach(function(t) {
+                if (t.action.replace) t.range.insertText(t.action.replace, 'Replace');
+                else Object.keys(t.action.format).forEach(function(k) { t.range.font[k] = t.action.format[k]; });
+            });
+        });
+        card.state = 'applied';
+        setStatus('Applied as a tracked change.');
+    } catch (e) {
+        console.error(e);
+        card.state = '';
+        card.error = wordError(e);
+        setStatus('Could not apply: ' + card.error);
+    }
+    renderReview();
+}
+
+async function showReviewCard(card) {
+    try {
+        await Word.run(async function(context) {
+            var paragraph = cardParagraph(await loadParagraphs(context), card);
+            if (!paragraph) throw new Error('This paragraph has changed since the check.');
+            paragraph.getRange('Content').select();
+            await context.sync();
+        });
+    } catch (e) {
+        setStatus(wordError(e));
+    }
+}
+
+async function commentReviewCard(card, query) {
+    if (query.added) return;
+    try {
+        var author = '';
+        await Word.run(async function(context) {
+            if (!supportsWordApi14()) throw new Error('This version of Word cannot add comments from an add-in.');
+            var paragraph = cardParagraph(await loadParagraphs(context), card);
+            if (!paragraph) throw new Error('This paragraph has changed since the check.');
+            var comment = paragraph.getRange('Content').insertComment(query.text);
+            comment.load('authorName');
+            await context.sync();
+            author = comment.authorName || '';
+        });
+        query.added = true;
+        setStatus(author && author !== 'CE' ? '⚠️ Comment added as "' + author + '", not CE.' : 'Comment added.');
+    } catch (e) {
+        setStatus('Could not add the comment: ' + wordError(e));
+    }
+    renderReview();
+}
+
+// Show how an item looks before and after.
+function formattedHtml(action, after) {
+    var tag = action.format.subscript ? 'sub' : action.format.superscript ? 'sup' : '';
+    if (action.replace) return '<sup>' + escHtml(after ? action.replace : action.find) + '</sup>';
+    if (tag) {
+        if (!after) return escHtml(action.find);
+        var at = -1;
+        for (var i = 0; i <= action.sub_nth; i++) at = action.find.indexOf(action.sub, at + 1);
+        return escHtml(action.find.slice(0, at)) + '<' + tag + '>' + escHtml(action.sub) + '</' + tag + '>' +
+            escHtml(action.find.slice(at + action.sub.length));
+    }
+    var italic = after ? action.format.italic : !action.format.italic;
+    return italic ? '<i>' + escHtml(action.find) + '</i>' : escHtml(action.find);
+}
+
+function reviewRow(before, after) {
+    return '<div class="review-diff"><span class="review-label">Before</span><span class="review-math">' + before +
+        '</span></div><div class="review-diff"><span class="review-label">After</span><span class="review-math">' +
+        after + '</span></div>';
+}
+
+function renderReview() {
+    var box = document.getElementById('review-container');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!wileyReview.cards.length) return;
+    var open = wileyReview.cards.filter(function(c) { return !c.state && hasEdit(c); });
+
+    var head = document.createElement('div');
+    head.className = 'review-head';
+    head.innerHTML = '<strong>' + escHtml(wileyReview.title) + ' review</strong><span class="review-buttons">' +
+        (open.length ? '<button class="btn-action accept" data-review="all">✔ Apply all (' + open.length + ')</button>' : '') +
+        '<button class="btn-action dismiss" data-review="close">✕ Close</button></span>';
+    box.appendChild(head);
+    head.querySelector('[data-review="close"]').addEventListener('click', clearReview);
+    var all = head.querySelector('[data-review="all"]');
+    if (all) all.addEventListener('click', async function() {
+        all.disabled = true;
+        for (var i = 0; i < open.length; i++) await applyReviewCard(open[i]);
+        var failed = open.filter(function(c) { return c.state !== 'applied'; }).length;
+        setStatus((open.length - failed) + ' applied as tracked changes' + (failed ? ', ' + failed + ' failed.' : '.'));
+    });
+
+    wileyReview.cards.forEach(function(card) {
+        var el = document.createElement('div');
+        el.className = 'issue-card severity-warning review-card';
+        var body = '';
+        if (card.kind === 'equation') {
+            card.changes.forEach(function(c) {
+                body += '<div class="issue-msg">' + escHtml(c.changes.join('; ')) + '</div>' +
+                    reviewRow(segmentsHtml(c.before), segmentsHtml(c.after));
+            });
+        } else {
+            card.actions.forEach(function(a, i) {
+                body += '<label class="review-action"><input type="checkbox" data-check="' + i + '"' +
+                    (a.checked ? ' checked' : '') + (card.state ? ' disabled' : '') + '> ' + escHtml(a.label) +
+                    '</label>' + reviewRow(formattedHtml(a, false), formattedHtml(a, true));
+            });
+        }
+        card.queries.forEach(function(q, i) {
+            body += '<div class="issue-msg">' + escHtml(q.text) + '</div>' +
+                '<button class="btn-action edit" data-query="' + i + '"' + (q.added ? ' disabled' : '') + '>' +
+                (q.added ? '✔ Comment added' : '💬 Add comment') + '</button>';
+        });
+        var buttons = '<button class="btn-action edit" data-do="show">🔍 Show</button>';
+        if (card.state === 'applied') buttons += '<span class="badge badge-status-resolved">Applied</span>';
+        else if (card.state === 'skipped') buttons += '<span class="badge badge-status-dismissed">Skipped</span>';
+        else if (card.state === 'applying') buttons += '<span>Applying…</span>';
+        else if (hasEdit(card)) buttons += '<button class="btn-action accept" data-do="apply">✔ Apply</button>' +
+            '<button class="btn-action dismiss" data-do="skip">✕ Skip</button>';
+
+        el.innerHTML = '<div class="issue-header"><span class="issue-rule">Paragraph ' + (card.index + 1) +
+            '</span></div><div class="review-context">' + escHtml(card.text.slice(0, 120)) + '</div>' + body +
+            (card.error && !card.state ? '<div class="issue-msg">⚠️ ' + escHtml(card.error) + '</div>' : '') +
+            '<div class="card-actions">' + buttons + '</div>';
+
+        el.querySelectorAll('[data-check]').forEach(function(box2) {
+            box2.addEventListener('change', function() {
+                card.actions[+box2.getAttribute('data-check')].checked = box2.checked;
+            });
+        });
+        el.querySelectorAll('[data-query]').forEach(function(b) {
+            b.addEventListener('click', function() { commentReviewCard(card, card.queries[+b.getAttribute('data-query')]); });
+        });
+        el.querySelectorAll('[data-do]').forEach(function(b) {
+            b.addEventListener('click', function() {
+                var what = b.getAttribute('data-do');
+                if (what === 'show') showReviewCard(card);
+                if (what === 'apply') { card.error = ''; applyReviewCard(card); }
+                if (what === 'skip') { card.state = 'skipped'; renderReview(); }
+            });
+        });
+        box.appendChild(el);
+    });
+}
+
+function hasEdit(card) {
+    return card.kind === 'equation' ? card.changes.length > 0 : card.actions.length > 0;
+}
+
+function clearReview() {
+    wileyReview = { title: '', note: '', cards: [] };
+    renderReview();
 }
 
 // ── Helpers ──────────────────────────────────────────────

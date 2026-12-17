@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="taskpane.css?v=17" />
+    <link rel="stylesheet" href="taskpane.css?v=18" />
 </head>
 
 <body>
@@ -60,6 +60,7 @@
                     <option value="sage_india.json" selected>📘 SI Style Guide</option>
                     <option value="jsd.json">📘 Journal of Surgical Dermatology (JSD)</option>
                     <option value="unisc_risepoint.json">🎓 UniSC / Risepoint</option>
+                    <option value="wiley.json">📗 Wiley (ACT v6.9.1)</option>
                 </select>
             </div>
         </div>
@@ -248,6 +249,12 @@
             </svg>
             <span>Selection</span>
         </button>
+        <button id="btn-equations" class="btn-ghost" style="display:none;" title="Wiley: review equation symbols (roman or italic) before applying">
+            <span>ƒ Equations</span>
+        </button>
+        <button id="btn-formatting" class="btn-ghost" style="display:none;" title="Wiley: check italic, roman, subscript and superscript">
+            <span>Aα Formatting</span>
+        </button>
         <button id="btn-accept-all" class="btn-success" disabled title="Accept all automated corrections">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M20 6L9 17l-5-5"></path>
@@ -284,7 +291,8 @@
     <div id="status-message">Select checks above, then click Analyze Document.</div>
 
     <!-- ── Issues List ───────────────────────────────────── -->
-    <div id="issues-container">
+    <div id="review-container"></div>
+        <div id="issues-container">
         <!-- Initial empty state -->
         <div class="empty-state" id="initial-empty-state">
             <div class="empty-state-aura">
@@ -295,7 +303,7 @@
         </div>
     </div>
 
-    <script src="taskpane.js?v=17"></script>
+    <script src="taskpane.js?v=23"></script>
 </body>
 
 </html>

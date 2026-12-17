@@ -1,5 +1,6 @@
 import os
 import re
+from collections import Counter
 import json
 import uuid
 import logging
@@ -197,6 +198,13 @@ class LanguageEngine:
             
             # Merge results back
             for para, ai_results in ai_batch_results:
+                if ai_results and self.profile.get("publisher") == "Wiley":
+                    # Link each AI finding to its paragraph, so it gets Accept / Add comment.
+                    from journal_engine.wiley.spelling import refine_results
+                    index = next(i for i, p in enumerate(dom.raw_paragraphs) if p is para)
+                    ai_results = refine_results(ai_results, para.text)
+                    for res in ai_results:
+                        res.para_index = index
                 if ai_results:
                     all_results.extend(ai_results)
                     # For dry_run=False, we'd need to actually replace the text in `para`,
@@ -205,6 +213,11 @@ class LanguageEngine:
 
         # Phase 3: Consistency Report
         consistency_report = self.consistency_checker.check(dom)
+
+        wiley_counts = None
+        if self.profile.get("publisher") == "Wiley":
+            wiley_counts = Counter(
+                w for p in dom.raw_paragraphs for w in re.findall(r"[a-z]+", p.text.lower()))
 
         # 3. Apply handlers to every paragraph in raw_paragraphs
         for para_index, para in enumerate(dom.raw_paragraphs):
@@ -263,6 +276,10 @@ class LanguageEngine:
                     if res.char_start >= 0 and not res.nav_context:
                         res.nav_context, res.nav_offset = para.compute_source_nav_context(res.char_start, res.char_end)
                     para_results.append(res)
+
+            if self.profile.get("publisher") == "Wiley":
+                from journal_engine.wiley.spelling import refine_results
+                para_results = refine_results(para_results, para.text, wiley_counts)
 
             all_results.extend(para_results)
 
