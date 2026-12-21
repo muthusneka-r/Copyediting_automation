@@ -1244,3 +1244,6 @@ html, body {
 .review-label { width: 46px; font-size: 0.7rem; color: #64748b; }
 .review-math { font-family: "Cambria Math", Cambria, serif; font-size: 1rem; overflow-wrap: anywhere; }
 .review-action { display: block; font-size: 0.8rem; margin-top: 6px; }
+
+.loader-controls { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
+.loader-controls button { min-width: 84px; }

@@ -342,6 +342,41 @@ def _run_full_pipeline(tmp_path: str, target_language: str, config_name: str, ge
     return dom, parser, lang_engine, rule_engine, all_results, all_issues, queries, consistency_report, doc_stats, compliance_score, workflow_issues
 
 
+_WILEY_KEEP_PREFIXES = ("WILEY_", "REF_", "LANG_")
+_WILEY_KEEP_IDS = {"AUTHOR_QUERY", "SERIAL_COMMA", "STRUCT_KW_PERIOD"}
+
+
+def _wiley_resolve_overlaps(output):
+    """When two rules change the same characters, keep the one that covers more, or the more specific one."""
+    weak = {"WILEY_UNIT_SPACE", "WILEY_UNIT_SPACE_SECONDS", "WILEY_THOUSANDS", "WILEY_REF_YEAR", "WILEY_RANGE_EN_DASH"}
+    edits = [o for o in output if o.get("corrected") is not None and o.get("char_start", -1) >= 0
+             and o.get("status") == "Auto-fixed" and str(o.get("rule_id", "")).startswith("WILEY_")]
+    drop = set()
+    ordered = sorted(edits, key=lambda o: (-(o["char_end"] - o["char_start"]), o.get("rule_id") in weak))
+    kept = {}
+    for o in ordered:
+        key = (o.get("global_para_index"), o.get("para_index"))
+        spans = kept.setdefault(key, [])
+        if any(s <= o["char_start"] and o["char_end"] <= e and rid != o.get("rule_id") for s, e, rid in spans):
+            drop.add(id(o))
+        else:
+            spans.append((o["char_start"], o["char_end"], o.get("rule_id")))
+    return [o for o in output if id(o) not in drop]
+
+
+def _wiley_only(output, profile_data):
+    """Wiley shows only suggestions that come from the Wiley style sheet.
+
+    Copy-editing language checks stay; structure and journal-specific rules of other styles are left out.
+    """
+    if not profile_data or str(profile_data.get("publisher", "")).lower() != "wiley":
+        return output
+    output = _wiley_resolve_overlaps(output)
+    return [o for o in output
+            if str(o.get("rule_id", "")).startswith(_WILEY_KEEP_PREFIXES) or o.get("rule_id") in _WILEY_KEEP_IDS]
+
+
+
 def _serialize_results(all_results) -> list:
     return [
         {
@@ -704,7 +739,10 @@ def analyze_text(request):
             full_text=full_text,
             doc_dom=doc_dom,
         )
-        rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang, skip_rules=rule_skips)
+        from journal_engine.wiley.headings import heading_context
+        styled = request.data.get("headings") if isinstance(request.data, dict) else None
+        with heading_context(styled if isinstance(styled, list) else (), full_text or data["text"]):
+            rule_results = rule_engine.validate_document(dom, dry_run=True, target_language=lang, skip_rules=rule_skips)
         all_results = rule_results + lang_results
         all_results = deduplicate_issues(all_results)
 
@@ -1072,6 +1110,7 @@ def analyze_text(request):
             except Exception as e:
                 logger.debug("Failed reconciling session citations in output: %s", e)
 
+        output = _wiley_only(output, profile_data)
         return Response(output)
 
     except Exception as exc:
@@ -1117,9 +1156,11 @@ def finalize_document(request):
         paragraphs = request.data.get("paragraphs") if isinstance(request.data, dict) else None
         if config == "wiley.json" and isinstance(paragraphs, list) and len(paragraphs) <= 20000:
             from journal_engine.wiley.document_checks import check_document
+            from journal_engine.wiley.headings import heading_context
             from journal_engine.wiley.links import check_links
             texts = [p if isinstance(p, str) else "" for p in paragraphs]
-            extra = check_document(texts) + check_links(texts)
+            with heading_context((), "\n".join(texts)):
+                extra = check_document(texts) + check_links(texts)
             # A copy: the tracker's cached result stays as it was.
             result = {**result, "issues": list(result.get("issues") or []) + extra}
         return Response(result)

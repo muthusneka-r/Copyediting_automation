@@ -372,8 +372,8 @@
       "rule_id": "WILEY_SENTENCE_CASE",
       "category": "Capitalization",
       "severity": "Warning",
-      "auto_fix": false,
-      "description": "Captions and table headings are in sentence case. Please check."
+      "auto_fix": true,
+      "description": "Figure and table captions: sentence case."
     },
     {
       "rule_id": "WILEY_REF_YEAR",
@@ -388,6 +388,279 @@
       "severity": "Warning",
       "auto_fix": true,
       "description": "End a reference with a period."
+    },
+    {
+      "rule_id": "WILEY_HEADING_NUMBER_PERIOD",
+      "category": "Structure",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Headings: no period after the number (16.2 not 16.2.)."
+    },
+    {
+      "rule_id": "WILEY_AFTER_COLON",
+      "category": "Capitalization",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Small letter after a colon (proper nouns, questions and several sentences excepted)."
+    },
+    {
+      "rule_id": "WILEY_TRADE_NAME",
+      "category": "Capitalization",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Trade names start with a capital."
+    },
+    {
+      "rule_id": "WILEY_GENUS_CAPITAL",
+      "category": "Capitalization",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Genus names start with a capital; species are lower case."
+    },
+    {
+      "rule_id": "WILEY_SOLIDUS_UNIT",
+      "category": "Units",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use negative superscript powers in compound units, not a solidus."
+    },
+    {
+      "rule_id": "WILEY_OPERATOR_SPACE",
+      "category": "Spacing",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Thin space on both sides of ± and =."
+    },
+    {
+      "rule_id": "WILEY_MOLECULE_COUNT",
+      "category": "Spacing",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Thin space after the molecule count (3 KCl)."
+    },
+    {
+      "rule_id": "WILEY_REF_INITIALS",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Space author initials in references (L. T. Mika)."
+    },
+    {
+      "rule_id": "WILEY_INORGANIC_HYPHEN",
+      "category": "Hyphenation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Inorganic compound names take no hyphen (sodium hydroxide)."
+    },
+    {
+      "rule_id": "WILEY_SPACED_HYPHEN_DASH",
+      "category": "Punctuation",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a closed em dash for a break in a sentence."
+    },
+    {
+      "rule_id": "WILEY_RANGE_UNIT_DASH",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Range: en dash, give the unit once (70–150 mV)."
+    },
+    {
+      "rule_id": "WILEY_HYDRATE_DOT",
+      "category": "Chemical formulas",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use a centered dot for water of hydration."
+    },
+    {
+      "rule_id": "WILEY_OXIDATION_STATE",
+      "category": "Chemical formulas",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Close up the oxidation state in parentheses: iron(II)."
+    },
+    {
+      "rule_id": "WILEY_ISOTOPE",
+      "category": "Chemical formulas",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Put the mass number at the upper left."
+    },
+    {
+      "rule_id": "WILEY_POLYMER",
+      "category": "Chemical formulas",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Close poly up to a simple monomer name."
+    },
+    {
+      "rule_id": "WILEY_METHYL",
+      "category": "Chemical formulas",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use CH3 for methyl."
+    },
+    {
+      "rule_id": "WILEY_SYMBOL_NAME",
+      "category": "Chemical formulas",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Spell out the name after the first occurrence of a chemical symbol in each chapter."
+    },
+    {
+      "rule_id": "WILEY_ABSTRACT_COLON",
+      "category": "Structure",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Abstract: no colon."
+    },
+    {
+      "rule_id": "WILEY_ORCID_LABEL",
+      "category": "Front matter",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "ORCID: Name: number."
+    },
+    {
+      "rule_id": "WILEY_EMAIL_LABEL",
+      "category": "Front matter",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "*Corresponding author: email."
+    },
+    {
+      "rule_id": "WILEY_SEVERAL_EMAILS",
+      "category": "Front matter",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Separate several emails with a semicolon."
+    },
+    {
+      "rule_id": "WILEY_DATE_ORDER",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Dates: day month year, no internal punctuation."
+    },
+    {
+      "rule_id": "WILEY_WEEKDAY_COMMA",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Comma after a weekday that precedes a text date."
+    },
+    {
+      "rule_id": "WILEY_REF_PARTS",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Separate journal reference elements with commas and end with a period."
+    },
+    {
+      "rule_id": "WILEY_REF_PAGES",
+      "category": "References",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Page ranges take an en dash."
+    },
+    {
+      "rule_id": "WILEY_LABEL_PERIOD",
+      "category": "Structure",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Table and Figure labels take no end period."
+    },
+    {
+      "rule_id": "WILEY_TIME_TEXT",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Spell out time in running text (8 hours)."
+    },
+    {
+      "rule_id": "WILEY_TABLE_TIME",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Thin space between number and time unit in tables."
+    },
+    {
+      "rule_id": "WILEY_MILLION",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Use million or billion for large round numbers."
+    },
+    {
+      "rule_id": "WILEY_FOLD_WORDS",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "-fold is one word with a spelled-out number."
+    },
+    {
+      "rule_id": "WILEY_UNIT_VERB",
+      "category": "Grammar",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "A unit abbreviation takes “is”."
+    },
+    {
+      "rule_id": "WILEY_SENTENCE_START_NUMBER",
+      "category": "Numbers",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Spell out a number at the start of a sentence."
+    },
+    {
+      "rule_id": "WILEY_EQ_CALLOUT",
+      "category": "Equations",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Equation callout: Eq. (16.1)."
+    },
+    {
+      "rule_id": "WILEY_EQ_PUNCTUATION",
+      "category": "Equations",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Do not punctuate displayed chemical equations."
+    },
+    {
+      "rule_id": "WILEY_AQ_MISSING_BRACKET",
+      "category": "Author query",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Query a missing closing bracket in an equation."
+    },
+    {
+      "rule_id": "WILEY_EDITED_BY",
+      "category": "Front matter",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Title page: “Edited by”."
+    },
+    {
+      "rule_id": "WILEY_AQ_PERCENT_BASIS",
+      "category": "Author query",
+      "severity": "Warning",
+      "auto_fix": false,
+      "description": "Specify the measurement basis for a percentage of a compound."
+    },
+    {
+      "rule_id": "WILEY_DOC_SPELLING",
+      "category": "Spelling",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Possible spelling mistake (compared with words used elsewhere in the chapter)."
+    },
+    {
+      "rule_id": "WILEY_AFFIL_ADDRESS",
+      "category": "Front matter",
+      "severity": "Warning",
+      "auto_fix": true,
+      "description": "Affiliations: delete street and postal code."
     }
   ]
 }

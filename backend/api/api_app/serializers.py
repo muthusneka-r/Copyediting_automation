@@ -15,7 +15,8 @@ class AnalyzeDocxRequestSerializer(serializers.Serializer):
 class AnalyzeTextRequestSerializer(serializers.Serializer):
     """Text-only analysis (Word Add-in compatibility endpoint)."""
     text            = serializers.CharField(max_length=100_000)
-    full_text       = serializers.CharField(required=False, allow_blank=True, default="", max_length=100_000)
+    # The whole chapter, sent for context; a long chapter passes 100,000 characters.
+    full_text       = serializers.CharField(required=False, allow_blank=True, default="", max_length=1_000_000)
     is_selection    = serializers.BooleanField(required=False, default=False)
     target_language = serializers.CharField(default="uk", max_length=32)
     config          = serializers.CharField(default="sage_india.json", max_length=64)

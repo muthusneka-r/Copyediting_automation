@@ -4,6 +4,7 @@ from unittest import mock
 from journal_engine.wiley import links
 from journal_engine.wiley.document_checks import check_document
 from journal_engine.wiley.formatting import find_formatting
+from journal_engine.wiley.headings import heading_context
 from journal_engine.wiley.math_style import fix_ooxml
 from test_wiley_rules import equation, run
 
@@ -30,9 +31,9 @@ class BondsAndCaptions(unittest.TestCase):
         self.assertEqual(run("WILEY_BONDS", "the C=C and C-C bonds"), [("C=C", "C═C"), ("C-C", "C─C")])
         self.assertEqual(run("WILEY_BONDS", "a C-N compound, pH-based, Ni-Fe"), [])
 
-    def test_sentence_case_is_only_flagged(self):
-        self.assertEqual(run("WILEY_SENTENCE_CASE", "Figure 1.1 Schematic Diagram Of The Reactor Setup."),
-                         [("Schematic Diagram Of The Reactor Setup.", "")])
+    def test_sentence_case_lowers_ordinary_words(self):
+        self.assertEqual([c for _, c in run("WILEY_SENTENCE_CASE", "Figure 1.1 Schematic Diagram Of The Reactor Setup.")],
+                         ["diagram", "of", "the", "reactor", "setup"])
         self.assertEqual(run("WILEY_SENTENCE_CASE", "Figure 1.1 Schematic diagram of the reactor."), [])
 
 
@@ -99,3 +100,42 @@ class RomanAndItalicText(unittest.TestCase):
         actions = find_formatting(["Li Weia and Bo Sunb", "a School of X", "b School of Y"])
         self.assertEqual({(a["index"], a["find"], a["replace"]) for a in actions},
                          {(0, "a", "1"), (0, "b", "2"), (1, "a", "1"), (2, "b", "2")})
+
+
+class HeadingsInCapitals(unittest.TestCase):
+    def fixed(self, text):
+        out = run("WILEY_HEADING_TITLE_CASE", text)
+        return out[0][1] if out else None
+
+    def test_capitals(self):
+        self.assertEqual(self.fixed("2.1 INTRODUCTION"), "Introduction")
+        self.assertEqual(self.fixed("2.2 FUNDAMENTAL PRINCIPLES OF ELECTROCHEMICAL TRANSFORMATION"),
+                         "Fundamental Principles of Electrochemical Transformation")
+        self.assertEqual(self.fixed("4.3 HOMOGENEOUS EF AND PEF PROCESSES"), "Homogeneous EF and PEF Processes")
+        self.assertEqual(self.fixed("2.4.2 EFFECT OF PH ON CO2 REDUCTION"), "Effect of pH on CO2 Reduction")
+        self.assertEqual(self.fixed("4.2.1 ELECTRO-FENTON PROCESSES"), "Electro-Fenton Processes")
+
+    def test_word_pair(self):
+        self.assertEqual(self.fixed("2.2.1 Electrode-electrolyte interface"), "Electrode–Electrolyte Interface")
+        self.assertEqual(run("WILEY_WORD_PAIR_DASH", "2.2.1 Electrode-electrolyte interface"), [])
+
+    def test_punctuation_inside_heading(self):
+        self.assertEqual(self.fixed("1.2 WASTE CLASSIFICATION—AN OVERVIEW"), "Waste Classification—An Overview")
+        self.assertEqual(self.fixed("1.4 SOURCE/SECTOR-BASED WASTE"), "Source/Sector-based Waste")
+
+
+class StyledHeadingsAndDocumentSpelling(unittest.TestCase):
+    BODY = "The pH was set.\nA NiFe catalyst at this pH.\nThe MnO2 layer and NiFe foam.\nThe effect was small."
+
+    def fixed(self, text, headings=()):
+        with heading_context(headings, self.BODY):
+            out = run("WILEY_HEADING_TITLE_CASE", text)
+        return out[0][1] if out else None
+
+    def test_spelling_comes_from_the_document(self):
+        self.assertEqual(self.fixed("2.1 EFFECT OF PH ON NIFE AND MNO2"), "Effect of pH on NiFe and MnO2")
+
+    def test_heading_style_without_a_number(self):
+        self.assertIsNone(self.fixed("EFFECT OF PH"))
+        self.assertEqual(self.fixed("EFFECT OF PH", ["EFFECT OF PH"]), "Effect of pH")
+        self.assertEqual(self.fixed("Why the rate is low", ["Why the rate is low"]), "Why the Rate Is Low")

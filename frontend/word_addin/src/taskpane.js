@@ -750,7 +750,7 @@ var isLocalHost = (window.location.hostname === 'localhost' || window.location.h
 if (!isLocalHost) {
     API_BASE = window.location.origin;
 }
-fetch('../config.json')
+fetch('../config.json?t=' + Date.now(), { cache: 'no-store' })
     .then(function(r) { return r.json(); })
     .then(function(cfg) {
         if (cfg && cfg.api_base) {
@@ -870,6 +870,38 @@ function showLoader(msg) {
     if (btn) btn.disabled = true;
 }
 
+// Pause / stop for a full-document analysis; both take effect between batches.
+var analysisCtl = { paused: false, stopped: false };
+
+function setPauseButton() {
+    var pb = document.getElementById('btn-pause');
+    if (pb) pb.textContent = analysisCtl.paused ? '▶ Resume' : '⏸ Pause';
+}
+
+function pauseResumeAnalysis() {
+    analysisCtl.paused = !analysisCtl.paused;
+    if (analysisCtl.paused) analysisTiming.pauseAt = Date.now();
+    else if (analysisTiming.pauseAt) { analysisTiming.pausedMs += Date.now() - analysisTiming.pauseAt; analysisTiming.pauseAt = 0; }
+    setPauseButton();
+    var t = document.getElementById('loader-text');
+    if (t && analysisCtl.paused) t.textContent = 'Paused — finishing the current batch, then waiting…';
+}
+
+function stopAnalysis() {
+    analysisCtl.stopped = true;
+    analysisCtl.paused = false;
+    analysisTiming.pauseAt = 0;
+    setPauseButton();
+    var t = document.getElementById('loader-text');
+    if (t) t.textContent = 'Stopping after the current batch…';
+}
+
+async function waitWhilePaused() {
+    while (analysisCtl.paused && !analysisCtl.stopped) {
+        await new Promise(function(r) { setTimeout(r, 300); });
+    }
+}
+
 function hideLoader() {
     var overlay = document.getElementById('loading-overlay');
     if (overlay) overlay.style.display = 'none';
@@ -978,26 +1010,46 @@ function getStandardDisplayName(profile) {
     return map[profile] || (profile ? profile.replace('.json', '') : 'Journal Standard');
 }
 
+var analysisTiming = { start: 0, pausedMs: 0, pauseAt: 0 };
+
+function fmtDuration(ms) {
+    var sec = Math.max(1, Math.round(ms / 1000));
+    if (sec < 60) return sec + ' s';
+    var m = Math.floor(sec / 60), r = sec % 60;
+    return m + ' min ' + (r < 10 ? '0' : '') + r + ' s';
+}
+
 function updateBatchProgress(currentBatchNum, totalBatches, standardName) {
     var progressDiv = document.getElementById('batch-progress');
     var fill = document.getElementById('batch-progress-fill');
     var text = document.getElementById('batch-progress-text');
     if (progressDiv) progressDiv.style.display = 'block';
 
-    var pct = (totalBatches > 0) ? Math.min(100, Math.round((currentBatchNum / totalBatches) * 100)) : 0;
+    var finalizing = !!standardName && standardName.indexOf('Finalizing') === 0;
+    var done = finalizing ? totalBatches : Math.max(0, currentBatchNum - 1);
+    var pct = (totalBatches > 0) ? Math.min(100, Math.round((done / totalBatches) * 100)) : 0;
     if (fill) fill.style.width = pct + '%';
 
     var label = 'Analyzing batch ' + currentBatchNum + ' of ' + totalBatches;
     if (standardName) {
         label += ' (' + standardName + ')';
     }
-    if (text) text.textContent = label;
-    setStatus(label + '…');
+    var detail = pct + '% done';
+    if (analysisTiming.start > 0 && !finalizing) {
+        var elapsed = Date.now() - analysisTiming.start - analysisTiming.pausedMs;
+        detail += done >= 1
+            ? ' · about ' + fmtDuration(elapsed / done * (totalBatches - done)) + ' left'
+            : ' · estimating time left…';
+    }
+    if (text) text.textContent = label + ' — ' + detail;
+    setStatus(label + ' — ' + detail);
 
     var loaderTxt = document.getElementById('loader-text');
     if (loaderTxt) {
         loaderTxt.textContent = label + '…';
     }
+    var sub = document.querySelector('#loading-overlay .loader-subtext');
+    if (sub) sub.textContent = detail;
 }
 
 function hideBatchProgress() {
@@ -1156,7 +1208,7 @@ async function analyzeEntireDocument() {
     try {
         await Word.run(async function(context) {
             var bodyParagraphs = context.document.body.paragraphs;
-            bodyParagraphs.load('text');
+            bodyParagraphs.load('text,style');
             await context.sync();
 
             totalParasInWord = (bodyParagraphs.items && bodyParagraphs.items.length) || 0;
@@ -1166,7 +1218,8 @@ async function analyzeEntireDocument() {
                     paragraphsData.push({
                         rawText: rawText,
                         cleanText: rawText,
-                        globalIndex: i
+                        globalIndex: i,
+                        isHeading: isHeadingStyle(bodyParagraphs.items[i].style)
                     });
                     allCleanTexts.push(rawText);
                 }
@@ -1212,6 +1265,10 @@ async function analyzeEntireDocument() {
 
     var batches = computeSafeBatches(paragraphsData, 1000, 25);
     var failedBatches = [];
+    var lastBatchError = '';
+    var stoppedEarly = null;
+    analysisCtl.paused = false; analysisCtl.stopped = false; setPauseButton();
+    analysisTiming = { start: Date.now(), pausedMs: 0, pauseAt: 0 };
     var verifiedBatchIssues = [];
     var seenVerifiedKeys = new Set();
 
@@ -1222,6 +1279,14 @@ async function analyzeEntireDocument() {
     try {
         for (var bIdx = 0; bIdx < batches.length; bIdx++) {
             var b = batches[bIdx];
+
+            if (!analysisCtl.stopped && analysisCtl.paused) {
+                setStatus('⏸ Paused before batch ' + b.batchNumber + ' of ' + batches.length + '. Click Resume or Stop.');
+                var lt = document.getElementById('loader-text');
+                if (lt) lt.textContent = 'Paused before batch ' + b.batchNumber + ' of ' + batches.length;
+                await waitWhilePaused();
+            }
+            if (analysisCtl.stopped) { stoppedEarly = bIdx; break; }
 
             if (bIdx > 0 && typeof window.checkMidRunDocFingerprint === 'function') {
                 var midRunFp = window.checkMidRunDocFingerprint();
@@ -1245,6 +1310,9 @@ async function analyzeEntireDocument() {
                 total_batches: batches.length,
                 session_id: sessionId,
                 global_indices: b.globalIndices,
+                headings: isWiley() ? headingTexts(paragraphsData.filter(function(p) {
+                    return b.globalIndices.indexOf(p.globalIndex) !== -1;
+                })) : undefined,
                 doc_fingerprint: currentDocFingerprint,
                 full_text: fullDocText
             };
@@ -1252,6 +1320,8 @@ async function analyzeEntireDocument() {
             var batchRes = await sendBatchWithRetry(API_BASE + '/analyze', batchPayload, 2, 1000);
             if (!batchRes.ok) {
                 failedBatches.push(b.batchNumber);
+                lastBatchError = (batchRes.status ? 'HTTP ' + batchRes.status + ': ' : '') + String(batchRes.error || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 220);
+                console.error('Batch ' + b.batchNumber + ' failed', batchRes);
                 continue;
             }
 
@@ -1307,15 +1377,17 @@ async function analyzeEntireDocument() {
         }
 
         if (failedBatches.length === batches.length) {
-            setStatus('❌ Analysis failed: could not process document batches.');
+            setStatus('❌ Analysis failed: could not process document batches.' + (lastBatchError ? ' Reason: ' + lastBatchError : ''));
             return;
         }
 
         // Run document-wide validation and citation resolution via /finalize-document
-        updateBatchProgress(batches.length, batches.length, 'Finalizing document checks…');
-        setStatus('Running document-wide checks (' + standardName + ')…');
+        if (stoppedEarly === null) {
+            updateBatchProgress(batches.length, batches.length, 'Finalizing document checks…');
+            setStatus('Running document-wide checks (' + standardName + ')…');
+        }
 
-        var finRes = await sendBatchWithRetry(API_BASE + '/finalize-document', {
+        var finRes = stoppedEarly !== null ? { ok: false } : await sendBatchWithRetry(API_BASE + '/finalize-document', {
             session_id: sessionId,
             config: configName,
             doc_fingerprint: currentDocFingerprint,
@@ -1337,6 +1409,7 @@ async function analyzeEntireDocument() {
             });
             docValidationStatus = 'validated';
         }
+        if (stoppedEarly !== null) docValidationStatus = 'stale';
 
         allIncomingIssues = await dropObjectSpacing(allIncomingIssues);
         canonicalIssueStore.reconcileFullDocument(allIncomingIssues);
@@ -1365,6 +1438,10 @@ async function analyzeEntireDocument() {
                 setStatus('✅ No issues found — Entire document is clean (' + standardName + ')!');
             }
         }
+        if (stoppedEarly !== null) {
+            setStatus('⏹ Stopped after ' + stoppedEarly + ' of ' + batches.length + ' batches. ' + currentIssues.length +
+                ' finding(s) kept; document-wide checks were skipped. Run Analyze Document again for a full check.');
+        }
     } catch (analysisError) {
         console.error('analyzeEntireDocument processing error:', analysisError);
         var msg = analysisError ? (analysisError.message || analysisError.toString()) : 'Unknown error';
@@ -1386,7 +1463,7 @@ async function analyzeSelection() {
         await Word.run(async function(context) {
             var selection = context.document.getSelection();
             var selParagraphs = selection.paragraphs;
-            selParagraphs.load('text');
+            selParagraphs.load('text,style');
 
             var bodyParagraphs = null;
             if (!cachedDocument || !cachedDocument.paragraphsData || cachedDocument.paragraphsData.length === 0) {
@@ -1431,6 +1508,7 @@ async function analyzeSelection() {
                         rawText: rawText,
                         cleanText: rawText,
                         globalIndex: gIdx,
+                        isHeading: isHeadingStyle(selParagraphs.items[i].style),
                         localIndex: i
                     });
                 }
@@ -1474,6 +1552,7 @@ async function analyzeSelection() {
             full_text: fullDocText,
             session_id: sessionId,
             global_indices: selectedParasData.map(function(p) { return p.globalIndex; }),
+            headings: isWiley() ? headingTexts(selectedParasData) : undefined,
             doc_fingerprint: currentDocFingerprint
         };
 
@@ -1906,6 +1985,18 @@ function createIssueCard(issue, index, isDocLevel) {
 
 // ── Render Issues ────────────────────────────────────────
 function renderIssues() {
+    // Rebuilding the list resets its scroll position; keep the reader where they were.
+    var holder = document.getElementById('issues-container');
+    var scrollers = [];
+    for (var el = holder; el; el = el.parentElement) {
+        if (el.scrollTop > 0) scrollers.push([el, el.scrollTop]);
+    }
+    try { renderIssuesInner(); } finally {
+        scrollers.forEach(function (p) { p[0].scrollTop = p[1]; });
+    }
+}
+
+function renderIssuesInner() {
     var container = document.getElementById('issues-container');
     if (!container) return;
     container.innerHTML = '';
@@ -2117,7 +2208,7 @@ function highlightActiveCard(index) {
     var card = document.getElementById('issue-' + index);
     if (card) {
         card.classList.add('card-active');
-        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        card.scrollIntoView({ behavior: 'auto', block: 'nearest' });
     }
 }
 
@@ -2649,6 +2740,15 @@ function enableTrackChanges(context) {
     if (supportsWordApi14()) context.document.changeTrackingMode = 'TrackAll';
 }
 
+// Word's heading styles: "heading 1", the Wiley template's "1 hd", "Section hd". Not table headings.
+function isHeadingStyle(name) {
+    return /^(heading [1-9]|[1-9] ?hd|\[[1-9]a hd\]|(sub)?section hd)$/i.test(String(name || '').trim());
+}
+
+function headingTexts(paragraphs) {
+    return paragraphs.filter(function(p) { return p.isHeading; }).map(function(p) { return p.cleanText; });
+}
+
 function wileyParagraphList(paragraphsData, total) {
     var list = [];
     for (var i = 0; i < total; i++) list.push('');
@@ -2938,7 +3038,7 @@ async function actionRange(context, paragraph, action) {
         range = parts.items[action.sub_nth];
     }
     if (!range) return null;
-    range.load('font/italic,font/subscript,font/superscript');
+    range.font.load('italic,bold,subscript,superscript');
     await context.sync();
     return range;
 }
@@ -2946,6 +3046,7 @@ async function actionRange(context, paragraph, action) {
 // False when the document is already right, or the action does not apply to it.
 function actionNeeded(action, font) {
     if (action.only_superscript) return font.superscript === true;
+    if (action.always) return true;
     return Object.keys(action.format).some(function(k) { return font[k] !== action.format[k]; });
 }
 
@@ -2963,8 +3064,12 @@ async function checkFormatting() {
             for (var i = 0; i < actions.length; i++) {
                 var action = actions[i];
                 if (!items[action.index]) continue;
-                var range = await actionRange(context, items[action.index], action);
-                if (!range || !actionNeeded(action, range.font)) continue;
+                var range = null, needed = false;
+                try {
+                    range = await actionRange(context, items[action.index], action);
+                    needed = !!range && actionNeeded(action, range.font);
+                } catch (e) { continue; }  // one unreadable range must not stop the whole check
+                if (!needed) continue;
                 var card = byParagraph[action.index];
                 if (!card) {
                     card = byParagraph[action.index] = {
@@ -3029,8 +3134,11 @@ async function applyReviewCard(card) {
                 targets.push({ action: chosen[i], range: range });
             }
             targets.forEach(function(t) {
-                if (t.action.replace) t.range.insertText(t.action.replace, 'Replace');
-                else Object.keys(t.action.format).forEach(function(k) { t.range.font[k] = t.action.format[k]; });
+                if (t.action.replace) {
+                    var inserted = t.range.insertText(t.action.replace, 'Replace');
+                    Object.keys(t.action.format || {}).forEach(function(k) { inserted.font[k] = t.action.format[k]; });
+                    if (t.action.clear_superscript) inserted.font.superscript = false;
+                } else Object.keys(t.action.format).forEach(function(k) { t.range.font[k] = t.action.format[k]; });
             });
         });
         card.state = 'applied';
@@ -3081,6 +3189,15 @@ async function commentReviewCard(card, query) {
 // Show how an item looks before and after.
 function formattedHtml(action, after) {
     var tag = action.format.subscript ? 'sub' : action.format.superscript ? 'sup' : '';
+    if (action.replace && action.clear_superscript) {
+        return after ? escHtml(action.replace) : '<sup>' + escHtml(action.find) + '</sup>';
+    }
+    if (action.replace && action.sub && action.format && action.format.superscript) {
+        var cut = action.find.indexOf(action.sub);
+        var rest = after ? action.replace : action.sub;
+        return escHtml(action.find.slice(0, cut)) + '<sup>' + escHtml(rest) + '</sup>' +
+            escHtml(action.find.slice(cut + action.sub.length));
+    }
     if (action.replace) return '<sup>' + escHtml(after ? action.replace : action.find) + '</sup>';
     if (tag) {
         if (!after) return escHtml(action.find);
@@ -3089,6 +3206,7 @@ function formattedHtml(action, after) {
         return escHtml(action.find.slice(0, at)) + '<' + tag + '>' + escHtml(action.sub) + '</' + tag + '>' +
             escHtml(action.find.slice(at + action.sub.length));
     }
+    if (action.format.bold === false) return after ? escHtml(action.find) : '<b>' + escHtml(action.find) + '</b>';
     var italic = after ? action.format.italic : !action.format.italic;
     return italic ? '<i>' + escHtml(action.find) + '</i>' : escHtml(action.find);
 }

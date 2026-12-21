@@ -101,10 +101,92 @@ def _affiliation_markers(paragraphs):
     return []
 
 
+_CAPS_GREEK = "ΔΩΣΓΦΨΠΛΘΞ"
+_NEG_UNITS = r"(?:cm|mm|nm|m|s|h|min|g|mg|µg|kg|L|mL|mol|mmol|V|mV|A|mA|W|Pa|K|Hz|J)"
+
+
+def _marker(index, text, start, find, sub, replace, fmt, label, **extra):
+    a = _action(index, text, "marker", start, find, fmt, label, sub=sub,
+                sub_nth=0)
+    a["replace"] = replace
+    a.update(extra)
+    return a
+
+
+def _bracket_citations(index, text):
+    """Superscript citation numbers → [n] on the baseline (only when they really are superscript)."""
+    out = []
+    for m in re.finditer(r"(?:(?<=[a-z)])|(?<=[A-Za-z]\.))(\d{1,3}(?:[,–-]\d{1,3})*)(?=[\s.,;:)]|$)", text):
+        number = m.group(1).replace("-", "–")
+        out.append(_marker(index, text, m.start(), m.group(1), None, f"[{number}]", {},
+                           f"Citation {m.group(1)} → [{number}]", only_superscript=True, clear_superscript=True))
+    return out
+
+
+def _charges_and_powers(index, text):
+    out = []
+    for m in re.finditer(r"(?<![A-Za-z0-9])(Ca|Mg|Cu|Zn|Fe|Ni|Co|Mn|Pb|Cd|Ba|Sr|Hg|Sn|S|O|Se)(\+\+|--|\d-)(?![A-Za-z0-9+-])", text):
+        charge = m.group(2)
+        new = "2+" if charge == "++" else "2−" if charge == "--" else charge[0] + "−"
+        out.append(_marker(index, text, m.start(), m.group(0), charge, new, {"superscript": True},
+                           f"{m.group(0)} → charge at the upper right", always=True))
+    for m in re.finditer(rf"(?<![A-Za-z0-9]){_NEG_UNITS}(-[1-3])(?!\d|\.\d)", text):
+        out.append(_marker(index, text, m.start(), m.group(0), m.group(1), "−" + m.group(1)[1:], {"superscript": True},
+                           f"{m.group(0)}: negative power as superscript", always=True))
+    return out
+
+
+def _variables(index, text):
+    out = []
+    for m in re.finditer(r"(?<![\w.])([A-Za-z])(?= ?[=≈<>≥≤])", text):
+        out.append(_action(index, text, "italic", m.start(), m.group(1), {"italic": True},
+                           f"{m.group(1)}: a single-letter variable is italic"))
+    for m in re.finditer(r"(?<![\w])([α-ωϕϑ])(?![\w])", text):
+        out.append(_action(index, text, "italic", m.start(), m.group(1), {"italic": True},
+                           f"{m.group(1)}: lowercase Greek variables are italic"))
+    for m in re.finditer(rf"([{_CAPS_GREEK}])", text):
+        out.append(_action(index, text, "roman", m.start(), m.group(1), {"italic": False},
+                           f"{m.group(1)}: capital Greek letters are roman"))
+    for m in re.finditer(r"(?<![\w])([NOSP])(?=,[NOSP]?'?-|-)(?:[NOSP]?'?-)?[a-z]{3,}", text):
+        word = re.match(r"\S+", text[m.start():]).group(0).rstrip(".,;)")
+        out.append(_action(index, text, "italic", m.start(), word, {"italic": True},
+                           f"{word}: element symbol used as a locant is italic", sub=m.group(1)))
+    return out
+
+
+def _callouts_not_bold(index, text):
+    if re.match(r"^\s*(?:Figure|Fig\.|Table)\b", text):
+        return []
+    out = []
+    for m in re.finditer(r"\b(?:Figures?|Figs?\.|Tables?) ?\d+(?:\.\d+)?[a-z]?\b", text):
+        out.append(_action(index, text, "roman", m.start(), m.group(0), {"bold": False},
+                           f"{m.group(0)}: callouts in running text are roman, not bold"))
+    return out
+
+
+def _reference_italics(index, text):
+    out = []
+    for m in re.finditer(r"(?:^|, )((?:[A-Z][A-Za-z]*\.? ?){1,6}?), ((?:19|20)\d\d, \d+(?:\(\d+\))?, [eE]?\d+(?:[–-]\d+)?)", text):
+        journal = m.group(1).strip()
+        if "." not in journal and journal not in ("Heliyon", "Nature", "Science", "Small", "Joule", "Chem", "Matter"):
+            continue
+        out.append(_action(index, text, "italic", m.start(1), journal, {"italic": True},
+                           f"{journal}: journal names are italic"))
+        out.append(_action(index, text, "roman", m.start(2), m.group(2), {"italic": False},
+                           "Year, volume and pages are roman"))
+    return out
+
+
 def find_formatting(paragraphs):
     actions = _affiliation_markers(paragraphs)
     for index, text in enumerate(paragraphs):
-        if not text.strip() or looks_like_reference(text) or re.search(r"https?://|@", text):
+        if not text.strip():
             continue
-        actions += _formulae(index, text) + _roman_and_italic(index, text)
+        if looks_like_reference(text):
+            actions += _reference_italics(index, text)
+            continue
+        if re.search(r"https?://|@", text):
+            continue
+        actions += (_formulae(index, text) + _roman_and_italic(index, text) + _bracket_citations(index, text)
+                    + _charges_and_powers(index, text) + _variables(index, text) + _callouts_not_bold(index, text))
     return actions

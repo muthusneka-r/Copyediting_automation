@@ -10,6 +10,7 @@ a non-space character (the add-in trims `original` before searching) and
 import re
 
 from journal_engine.rules.engine import RuleResult
+from journal_engine.wiley import headings
 
 THIN = " "
 SP = r"[   ]"
@@ -203,7 +204,7 @@ def _nested_parentheses(text, rule, protected_spans=None):
             start = stack.pop()
             inner = text[start + 1:i]
             if (
-                len(stack) == 1 and start and text[start - 1] == " " and re.search(r"[A-Za-z]{2}", inner)
+                len(stack) == 1 and start and text[start - 1] == " " and (re.search(r"[A-Za-z]{2}", inner) or re.fullmatch(r"[a-z]", inner))
                 and "(" not in inner and not re.fullmatch(r"[IVX]+", inner)
                 and not re.search(r"(?:Eqs?\.|Equations?)\s*$", text[:start])
                 and not (i + 1 < len(text) and text[i + 1].isalnum())
@@ -222,31 +223,110 @@ def _keywords(text, rule, protected_spans=None):
     ]
 
 
+# Abbreviations that keep their own capitals when a heading was typed in capitals.
+_HEADING_TERMS = {t.lower(): t for t in (
+    "pH AC DC UV IR EF PEF COD BOD TOC PFAS DSA BDD MFC MFCs SACs NiFe DNA XRD SEM TEM "
+    "Fenton Faraday Nernst Tafel").split()}
+
+
+def _from_capitals(title):
+    """An all-capitals title in lowercase (first letter and known terms kept); else None."""
+    letters = [c for c in title if c.isalpha()]
+    if len(letters) < 4 or not all(c.isupper() or not c.upper() != c for c in letters):
+        return None
+
+    def lower(m):
+        word = m.group(0)
+        if headings.term(word):
+            return headings.term(word)
+        if any(c.isdigit() for c in word):
+            return word
+        if word == "PH":
+            return "pH"
+        return _HEADING_TERMS.get(word.lower(), word.lower())
+
+    low = re.sub(r"[^\W_]+", lower, title)
+    low = re.sub(r"([—/])([^\W\d_])", lambda m: m.group(1) + m.group(2).upper(), low)
+    return low if low.startswith("pH") else low[0].upper() + low[1:]
+
+
+_PROPER = {w.lower() for w in (
+    "Chinese Indian American European Japanese Korean German British Asia Europe Africa America China India Japan "
+    "Korea United States Faraday Fenton Haber Bosch Fischer Tropsch Butler Volmer Langmuir Pourbaix Ohm Tafel "
+    "Nernst Nafion Wiley Merriam Webster English French Spanish Italian Russian Australian Canadian").split()}
+_SUFFIX = re.compile(r"(?:tion|sion|ing|ed|ive|ous|al|ic|ide|ate|ene|ane|ity|ment|ness|ysis|ation|ogen|ase)$")
+
+
+def _lowerable(word):
+    """A capitalized second half or title word that is an ordinary word, not a name."""
+    w = word.lower()
+    if w in _PROPER or len(w) < 3:
+        return False
+    try:
+        from journal_engine.wiley.workbook_rules import _is_word
+        return _is_word(w) or bool(_SUFFIX.search(w))
+    except Exception:
+        return bool(_SUFFIX.search(w))
+
+
+def _sentence_case_fixes(title):
+    """[(start, end, word, lower)] for title-cased words that should be lower case after the first word."""
+    out = []
+    first = True
+    for m in re.finditer(r"[A-Za-z][A-Za-z]*(?:[-‐–][A-Za-z]+)*", title):
+        word = m.group(0)
+        prev = title[:m.start()].rstrip()
+        if first or prev.endswith((":", "?", ".")):
+            first = False
+            continue
+        small = len(word) == 2 and word[0].isupper() and word[1].islower() and word.lower() in _MINOR
+        if (small or re.fullmatch(r"[A-Z][a-z]{2,}", word)) and (small or _lowerable(word)) \
+                and headings.term(word) in (None, word.lower()):
+            out.append((m.start(), m.end(), word, word.lower()))
+    return out
+
+
 def _title_case_heading(text, rule, protected_spans=None):
-    m = re.match(r"^\s*(\d+(?:\.\d+)+\.?)\s+(\S.*?\S)\s*$", text)
-    if not m or len(text) > 120 or m.group(2)[-1] in "!?:;,":
+    styled = headings.is_styled_heading(text)
+    if styled:
+        # Word says it is a heading: the number is optional and no guessing is needed.
+        m = re.match(r"^\s*((?:\d+(?:\.\d+)*\.?\s+)?)(\S.*?\S)\s*$", text)
+    else:
+        m = re.match(r"^\s*(\d+(?:\.\d+)+\.?)\s+(\S.*?\S)\s*$", text)
+    if not m or len(text) > (250 if styled else 120) or m.group(2)[-1] in "!?:;,":
         return []
     title = m.group(2)
     period = title.endswith(".")
     if period:
         # Only a short line with every main word capitalized is certainly a heading.
         main = [w for w in title[:-1].split() if w.lower() not in _MINOR]
-        if len(title.split()) > 8 or title.endswith("..") or not all(w[0].isupper() for w in main) \
+        if (not styled and len(title.split()) > 8) or title.endswith("..") or not all(w[0].isupper() for w in main) \
                 or re.search(r"\b(?:etc|al)\.$", title):
             return []
         title = title[:-1]
     # A numbered line that reads like a sentence is not a heading.
-    if not title[0].isupper() or re.search(r"\b(?:is|are|was|were|has|have)\b", title):
+    if not styled and (not title[0].isupper() or re.search(r"\b(?:is|are|was|were|has|have)\b", title)):
         return []
+    typed_in_capitals = _from_capitals(title)
+    if typed_in_capitals:
+        title = typed_in_capitals
     words = title.split(" ")
     fixed = []
     for i, word in enumerate(words):
         core = word.strip("()[],:;“”\"'")
         parts = core.split("-")
+        # Two words of equal weight: en dash, both capitalized ("Electrode–Electrolyte").
+        if core.lower().replace("–", "-") in _PAIRS:
+            joined = "–".join(p[:1].upper() + p[1:] for p in core.replace("–", "-").split("-"))
+            fixed.append(word.replace(core, joined, 1))
+            continue
         if len(parts) == 2 and parts[1][:1].isupper() and parts[1][1:].islower() and parts[0][:1].isalpha() \
-                and parts[1].lower() in _HYPHEN_TAILS:
+                and (parts[1].lower() in _HYPHEN_TAILS or _lowerable(parts[1])):
             lowered = f"{parts[0][0].upper()}{parts[0][1:]}-{parts[1].lower()}"
             fixed.append(word.replace(core, lowered, 1))
+            continue
+        if typed_in_capitals and "—" in core:
+            fixed.append(word.replace(core, core[0].upper() + core[1:], 1))
             continue
         # Leave acronyms, formulae and mixed-case names (pH, CO2, NiFe) alone.
         if not core or any(c.isdigit() for c in core) or any(c.isupper() for c in core[1:]):
@@ -271,7 +351,13 @@ def _caption_period(text, rule, protected_spans=None):
     if body[-1] in ".?!" or re.search(r"[.?!][”’\"')\]]$", body):
         return []
     m = re.search(r"\S+$", body)
-    return [_result(rule, m.start(), m.end(), m.group(0), m.group(0) + ".")]
+    last = m.group(0)
+    lowered = last
+    mm = re.match(r"^\s*(?:Figure|Table)\s+\d+\.\d+[.:]?\s+", body)
+    for a, b, word, low in _sentence_case_fixes(body[mm.end():]):
+        if mm.end() + a == m.start() and word == last:
+            lowered = low
+    return [_result(rule, m.start(), m.end(), last, lowered + ".")]
 
 
 def _affiliation(text, rule, protected_spans=None):
@@ -418,6 +504,13 @@ _PAIRS = ("structure-property structure-activity solid-liquid liquid-liquid gas-
 
 _JOURNALS = {
     "Can J of Chem Eng.": "Can. J. Chem. Eng.",
+    "Angewandte Chemie-International Edition": "Angew. Chem. Int. Ed.",
+    "Angewandte Chemie International Edition": "Angew. Chem. Int. Ed.",
+    "Angewandte Chemie": "Angew. Chem.",
+    "Chemical Reviews": "Chem. Rev.",
+    "Journal of the American Chemical Society": "J. Am. Chem. Soc.",
+    "Nature Communications": "Nat. Commun.",
+    "Advanced Materials": "Adv. Mater.",
     "Canadian Journal of Chemical Engineering": "Can. J. Chem. Eng.",
     "ChemBioEng Reviews": "ChemBioEng Rev.",
     "Current Opinion in Electrochemistry": "Curr. Opin. Electrochem.",
@@ -492,11 +585,16 @@ def _sentence_case(text, rule, protected_spans=None):
     m = re.match(r"^\s*(?:Figure|Table)\s+\d+\.\d+[.:]?\s+(.+)$", text)
     if not m or len(text) > 250:
         return []
-    words = [w for w in re.findall(r"[A-Za-z][\w\-]*", m.group(1).split(". ")[0]) if w.lower() not in _MINOR]
-    capital = [w for w in words[1:] if w[0].isupper() and w[1:].islower()]
-    if len(words) < 4 or len(capital) < 0.7 * (len(words) - 1):
-        return []
-    return [_result(rule, m.start(1), m.end(1), m.group(1), "")]
+    body = m.group(1)
+    has_period = body.rstrip()[-1:] in ".?!"
+    out = []
+    for a, b, word, low in _sentence_case_fixes(body):
+        if not has_period and b >= len(body.rstrip()):
+            continue  # the caption-period rule fixes the last word
+        if _protected(m.start(1) + a, m.start(1) + b, protected_spans or []):
+            continue
+        out.append(_result(rule, m.start(1) + a, m.start(1) + b, word, low))
+    return out
 
 
 _US_FORMS = {"towards": "toward", "Towards": "Toward", "Acknowledgements": "Acknowledgments",
@@ -530,7 +628,9 @@ HANDLERS = {
         skip_refs=True),
     "WILEY_WORD_PAIR_DASH": _sub_handler(
         r"(?i)(?<![\w\-–])(" + "|".join(_PAIRS) + r")(?![\w\-–])",
-        lambda m: m.group(1).replace("-", "–"), skip_refs=True),
+        lambda m: m.group(1).replace("-", "–"), skip_refs=True,
+        when=lambda t: not (headings.is_styled_heading(t)
+                            or (len(t) <= 120 and re.match(r"^\s*\d+(?:\.\d+)+\.?\s", t)))),
     "SERIAL_COMMA": _serial_comma,
     "WILEY_FOLD": _fold,
     "WILEY_CENTURY": _sub_handler(r"\b(\d{1,2})(?:st|nd|rd|th)([ -])century\b", _century, skip_refs=True),
@@ -555,7 +655,7 @@ HANDLERS = {
     "WILEY_SPACE_BEFORE_PUNCT": _sub_handler(
         r"([\w)\]%]) +([,;:.])(?=\s|$)", lambda m: m.group(1) + m.group(2)),
     "WILEY_UNIT_SPACE": _outside_repeated_ranges(_sub_handler(
-        rf"(?<![\w./\-])(\d+(?:\.\d+)?)([  ]?)({_UNITS})(?![\w])", _unit_space, skip_refs=True)),
+        rf"(?<![\w./\-])(?<!\d,)(\d+(?:\.\d+)?)([  ]?)({_UNITS})(?![\w])", _unit_space, skip_refs=True)),
     "WILEY_UNIT_SPACE_SECONDS": _sub_handler(
         r"(?<![\w./\-])(\d+(?:\.\d+)?)([  ])(s)(?![\w’'])", _unit_space, skip_refs=True),
     "WILEY_STATE_SYMBOLS": _state_symbols,
@@ -622,3 +722,6 @@ HANDLERS = {
         "Please provide the date on which this web page was accessed.",
         when=lambda t: looks_like_reference(t) and "accessed" not in t.lower()),
 }
+
+from journal_engine.wiley.workbook_rules import HANDLERS as _WORKBOOK_HANDLERS  # noqa: E402
+HANDLERS.update(_WORKBOOK_HANDLERS)

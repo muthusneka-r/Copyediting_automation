@@ -277,7 +277,8 @@ class FrontMatterChecker(Checker):
                 ))
 
         # Validate Keywords
-        if dom.front_matter.keywords:
+        # A style that sets no keyword count (Wiley) must not be told "at least 4".
+        if dom.front_matter.keywords and profile.get("require_keywords", True):
             kw_count = len(dom.front_matter.keywords)
             kw_idx = -1
             for idx, p in enumerate(dom.raw_paragraphs):
@@ -365,6 +366,15 @@ class FrontMatterChecker(Checker):
                     )
                 ))
 
+        # A style that sets no abstract, keyword or affiliation rule (Wiley) gets none of their queries.
+        off = set()
+        if profile.get("require_abstract") is False:
+            off |= {"MISSING_ABSTRACT", "ABSTRACT_WORD_COUNT"}
+        if profile.get("require_keywords") is False:
+            off |= {"MISSING_KEYWORDS", "KEYWORD_COUNT"}
+        if profile.get("require_affiliations") is False:
+            off |= {"MISSING_AFFILIATION"}
+        issues = [i for i in issues if i.rule_id not in off]
         return issues
 
     @staticmethod

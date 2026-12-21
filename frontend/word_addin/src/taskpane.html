@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="taskpane.css?v=18" />
+    <link rel="stylesheet" href="taskpane.css?v=19" />
 </head>
 
 <body>
@@ -23,6 +23,10 @@
             <div class="spinner"></div>
             <p class="loader-text" id="loader-text">Analyzing document…</p>
             <span class="loader-subtext">Evaluating rules & reference validation</span>
+            <div class="loader-controls">
+                <button id="btn-pause" class="btn-ghost" onclick="pauseResumeAnalysis()" title="Pause after the current batch">⏸ Pause</button>
+                <button id="btn-stop" class="btn-ghost" onclick="stopAnalysis()" title="Stop and keep the findings so far">⏹ Stop</button>
+            </div>
         </div>
     </div>
 
@@ -303,7 +307,7 @@
         </div>
     </div>
 
-    <script src="taskpane.js?v=23"></script>
+    <script src="taskpane.js?v=31"></script>
 </body>
 
 </html>

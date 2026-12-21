@@ -60,7 +60,7 @@ class LanguageEngine:
         # Initialize LanguageTool once at the LanguageEngine level and share with handlers
         self.language_tool = None
         try:
-            import language_tool_python
+            from journal_engine.language.shared_tool import get_language_tool
             tl = self.target_language.lower()
             if "uk" in tl or "gb" in tl or "oxford" in tl:
                 lang_code = "en-GB"
@@ -68,7 +68,7 @@ class LanguageEngine:
                 lang_code = "en-AU"
             else:
                 lang_code = "en-US"
-            self.language_tool = language_tool_python.LanguageTool(lang_code)
+            self.language_tool = get_language_tool(lang_code)
         except Exception as e:
             logger.debug("Failed to initialize LanguageTool in LanguageEngine: %s", e)
             self.language_tool = None
@@ -94,6 +94,9 @@ class LanguageEngine:
                 profile=self.profile,
                 language_tool=self.language_tool
             ),
+        ]
+
+        self.handlers.append(
             GrammarHandler(
                 self.target_language,
                 self._load_json("grammar_rules.json"),
@@ -101,8 +104,8 @@ class LanguageEngine:
                 llm_handler=self.llm_handler,
                 language_tool=self.language_tool,
                 profile=self.profile
-            ),
-        ]
+            )
+        )
 
 
     def _load_json(self, filename: str) -> dict:
@@ -218,6 +221,19 @@ class LanguageEngine:
         if self.profile.get("publisher") == "Wiley":
             wiley_counts = Counter(
                 w for p in dom.raw_paragraphs for w in re.findall(r"[a-z]+", p.text.lower()))
+
+        # Send all paragraphs to LanguageTool in a few large requests instead of one request each.
+        if grammar_handler:
+            _masks = [r'\{rpmetadata-[^}]*\}', r'[a-zA-Z]*\\[a-zA-Z]+']
+            _texts = []
+            for _p in dom.raw_paragraphs:
+                if not _p.text.strip() or _p.text.strip().startswith("<Auth>"):
+                    continue
+                _t = _p.text
+                for _pat in _masks:
+                    _t = re.sub(_pat, lambda m: " " * len(m.group(0)), _t)
+                _texts.append(_t)
+            grammar_handler.prefetch(_texts)
 
         # 3. Apply handlers to every paragraph in raw_paragraphs
         for para_index, para in enumerate(dom.raw_paragraphs):

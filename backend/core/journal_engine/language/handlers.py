@@ -299,6 +299,24 @@ _OXFORD_SUFFIX_RULES: List[Tuple[re.Pattern, str, str]] = [
 ]
 
 
+_SPELL_TEMPLATES: Dict[Any, Any] = {}
+
+
+def _new_spell_checker(language: str, distance: int):
+    """Build the dictionary once per process and hand out copies, because loading it is slow."""
+    import copy
+    from spellchecker import SpellChecker
+    key = (language, distance)
+    if key not in _SPELL_TEMPLATES:
+        _SPELL_TEMPLATES[key] = SpellChecker(language=language, distance=distance)
+    return copy.deepcopy(_SPELL_TEMPLATES[key])
+
+
+_LT_CACHE: Dict[Any, list] = {}
+_LT_CACHE_MAX = 6000
+
+
+
 class SpellingHandler(BaseHandler):
     def __init__(
         self,
@@ -412,8 +430,7 @@ class SpellingHandler(BaseHandler):
         self._known_sources: Set[str] = set(k.lower() for k in self.mappings)
 
         try:
-            from spellchecker import SpellChecker
-            self.spell_checker = SpellChecker(language="en")
+            self.spell_checker = _new_spell_checker("en", 2)
         except ImportError:
             self.spell_checker = None
 
@@ -777,8 +794,7 @@ class GeneralSpellChecker(BaseHandler):
         self.classification_cache: Dict[str, Dict[str, Any]] = {}
         lang_code = "en"
         try:
-            from spellchecker import SpellChecker
-            self.checker = SpellChecker(language=lang_code, distance=1)
+            self.checker = _new_spell_checker(lang_code, 1)
 
             regional_words: List[str] = []
             if spelling_config:
@@ -1077,8 +1093,8 @@ class GrammarHandler(BaseHandler):
                     lang_code = "en-AU"
                 else:
                     lang_code = "en-US"
-                import language_tool_python
-                self.tool = language_tool_python.LanguageTool(lang_code)
+                from journal_engine.language.shared_tool import get_language_tool
+                self.tool = get_language_tool(lang_code)
             except Exception as e:
                 print(f"Failed to initialize LanguageTool: {e}")
                 self.tool = None
@@ -1099,6 +1115,66 @@ class GrammarHandler(BaseHandler):
                 if entry.get("is_proper_noun"):
                     self.document_proper_nouns.add(w_low)
 
+    def prefetch(self, texts: List[str], chunk_chars: int = 12000) -> None:
+        """Check many paragraphs with few LanguageTool requests and keep the matches per paragraph."""
+        import copy
+        self._match_cache = {}
+        self._skip_texts = set()
+        if not self.tool:
+            return
+        if str(self.profile.get("publisher", "")).lower() == "wiley":
+            from journal_engine.wiley.text_rules import looks_like_reference
+            self._skip_texts = {t for t in texts if looks_like_reference(t)}
+            texts = [t for t in texts if t not in self._skip_texts]
+        tool_key = id(self.tool)
+        fresh = []
+        for t in texts:
+            hit = _LT_CACHE.get((tool_key, t))
+            if hit is not None:
+                self._match_cache[t] = hit
+            else:
+                fresh.append(t)
+        texts = fresh
+        sep = "\n\n"
+        batch: List[str] = []
+        size = 0
+
+        def flush():
+            if not batch:
+                return
+            joined = sep.join(batch)
+            try:
+                found = self.tool.check(joined)
+            except Exception as exc:
+                logger.debug("LanguageTool batch check failed, falling back per paragraph: %s", exc)
+                return
+            start = 0
+            bounds = []
+            for t in batch:
+                bounds.append((start, start + len(t)))
+                start += len(t) + len(sep)
+            per = [[] for _ in batch]
+            for m in found:
+                for k, (a, b) in enumerate(bounds):
+                    if a <= m.offset and m.offset + m.error_length <= b:
+                        c = copy.copy(m)
+                        c.offset = m.offset - a
+                        per[k].append(c)
+                        break
+            for t, ms in zip(batch, per):
+                self._match_cache.setdefault(t, ms)
+                if len(_LT_CACHE) >= _LT_CACHE_MAX:
+                    _LT_CACHE.clear()
+                _LT_CACHE[(tool_key, t)] = ms
+
+        for t in texts:
+            if size + len(t) > chunk_chars and batch:
+                flush()
+                batch, size = [], 0
+            batch.append(t)
+            size += len(t) + 2
+        flush()
+
     def apply(
         self,
         text: str,
@@ -1110,7 +1186,11 @@ class GrammarHandler(BaseHandler):
 
         results: List[RuleResult] = []
         try:
-            matches = self.tool.check(text)
+            cache = getattr(self, "_match_cache", None) or {}
+            if text in getattr(self, "_skip_texts", ()):
+                matches = []
+            else:
+                matches = cache[text] if text in cache else self.tool.check(text)
             new_text = text
             protected_spans = _build_protected_spans(para)
 
@@ -1121,6 +1201,10 @@ class GrammarHandler(BaseHandler):
                     continue
 
                 if match.rule_id == "OXFORD_SPELLING_Z_NOT_S" and not self.is_oxford:
+                    continue
+
+                # Cross-paragraph spelling coherency would suggest UK forms (optimisation) in a US document.
+                if match.rule_id == "EN_WORD_COHERENCY":
                     continue
 
                 matched_text = text[match.offset:match.offset + match.error_length]
