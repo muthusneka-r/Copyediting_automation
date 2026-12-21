@@ -871,7 +871,7 @@ function showLoader(msg) {
 }
 
 // Pause / stop for a full-document analysis; both take effect between batches.
-var analysisCtl = { paused: false, stopped: false };
+var analysisCtl = { paused: false, stopped: false, abort: null };
 
 function setPauseButton() {
     var pb = document.getElementById('btn-pause');
@@ -890,10 +890,11 @@ function pauseResumeAnalysis() {
 function stopAnalysis() {
     analysisCtl.stopped = true;
     analysisCtl.paused = false;
+    try { if (analysisCtl.abort) analysisCtl.abort.abort(); } catch (e) { /* already finished */ }
     analysisTiming.pauseAt = 0;
     setPauseButton();
     var t = document.getElementById('loader-text');
-    if (t) t.textContent = 'Stopping after the current batch…';
+    if (t) t.textContent = 'Stopping…';
 }
 
 async function waitWhilePaused() {
@@ -1123,7 +1124,7 @@ function computeSafeBatches(paragraphsData, maxWordsPerBatch, maxParasPerBatch) 
  * Sends a batch payload to the specified URL with automatic retries and exponential backoff.
  * Retries on 5xx server errors and network/fetch exceptions. Does not retry 4xx errors.
  */
-async function sendBatchWithRetry(url, payload, maxRetries, delayMs) {
+async function sendBatchWithRetry(url, payload, maxRetries, delayMs, signal) {
     maxRetries = (maxRetries !== undefined) ? maxRetries : 2;
     delayMs = delayMs || 1000;
 
@@ -1133,7 +1134,8 @@ async function sendBatchWithRetry(url, payload, maxRetries, delayMs) {
             var response = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
+                body: JSON.stringify(payload),
+                signal: signal
             });
 
             if (response.ok) {
@@ -1153,6 +1155,7 @@ async function sendBatchWithRetry(url, payload, maxRetries, delayMs) {
                 return { ok: false, status: response.status, error: serverErr || response.statusText };
             }
         } catch (err) {
+            if (signal && signal.aborted) return { ok: false, aborted: true, error: 'Stopped' };
             // Network failure or fetch exception: eligible for retry
             if (attempt === maxRetries) {
                 return { ok: false, error: err.message || String(err) };
@@ -1160,6 +1163,7 @@ async function sendBatchWithRetry(url, payload, maxRetries, delayMs) {
         }
 
         attempt++;
+        if (signal && signal.aborted) return { ok: false, aborted: true, error: 'Stopped' };
         await new Promise(function(resolve) { setTimeout(resolve, delayMs); });
         delayMs *= 2; // Exponential backoff
     }
@@ -1267,7 +1271,7 @@ async function analyzeEntireDocument() {
     var failedBatches = [];
     var lastBatchError = '';
     var stoppedEarly = null;
-    analysisCtl.paused = false; analysisCtl.stopped = false; setPauseButton();
+    analysisCtl.paused = false; analysisCtl.stopped = false; analysisCtl.abort = new AbortController(); setPauseButton();
     analysisTiming = { start: Date.now(), pausedMs: 0, pauseAt: 0 };
     var verifiedBatchIssues = [];
     var seenVerifiedKeys = new Set();
@@ -1317,7 +1321,8 @@ async function analyzeEntireDocument() {
                 full_text: fullDocText
             };
 
-            var batchRes = await sendBatchWithRetry(API_BASE + '/analyze', batchPayload, 2, 1000);
+            var batchRes = await sendBatchWithRetry(API_BASE + '/analyze', batchPayload, 4, 2000, analysisCtl.abort.signal);
+            if (batchRes.aborted || analysisCtl.stopped) { stoppedEarly = bIdx; break; }
             if (!batchRes.ok) {
                 failedBatches.push(b.batchNumber);
                 lastBatchError = (batchRes.status ? 'HTTP ' + batchRes.status + ': ' : '') + String(batchRes.error || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 220);
@@ -1427,13 +1432,13 @@ async function analyzeEntireDocument() {
                 console.warn('Highlighting encountered error:', e);
             }
             if (failedBatches.length > 0) {
-                setStatus('⚠️ Analysis completed with ' + currentIssues.length + ' findings. Batch(es) ' + failedBatches.join(', ') + ' failed to process.');
+                setStatus('⚠️ Analysis completed with ' + currentIssues.length + ' findings. Batch(es) ' + failedBatches.join(', ') + ' failed to process' + (lastBatchError ? ' (' + lastBatchError + ')' : '') + '. Run Analyze Document again to cover them.');
             } else {
                 setStatus('✅ Full-document analysis complete (' + standardName + '). ' + currentIssues.length + ' issue(s) found.');
             }
         } else {
             if (failedBatches.length > 0) {
-                setStatus('⚠️ Analysis finished with no findings, but batch(es) ' + failedBatches.join(', ') + ' failed.');
+                setStatus('⚠️ Analysis finished with no findings, but batch(es) ' + failedBatches.join(', ') + ' failed' + (lastBatchError ? ' (' + lastBatchError + ')' : '') + '.');
             } else {
                 setStatus('✅ No issues found — Entire document is clean (' + standardName + ')!');
             }

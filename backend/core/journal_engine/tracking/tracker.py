@@ -460,8 +460,26 @@ class AnalysisTracker:
                 or (profile.get("tagging_standard") == "JSD_MANUAL_TAGGING_LIST")
             )
 
+            has_global_early = bool(global_indices and len(global_indices) > 0)
             # Detect whether we are in a References section
             in_references_section = False
+
+            # A References list can run over into the next batch, which then has no heading of
+            # its own. Carry the state over from the paragraph just before this batch.
+            if has_global_early and not is_selection:
+                try:
+                    first_loc = min(global_indices)
+                    prev = None
+                    for prev_rec in AnalysisRecord.objects.filter(
+                            document=doc, condition_id="SOURCE_TEXT", status="completed").order_by("checked_at"):
+                        pr = prev_rec.result or {}
+                        g = pr.get("global_para_index")
+                        if isinstance(g, int) and g < first_loc and (prev is None or g >= prev[0]):
+                            prev = (g, bool(pr.get("is_reference")))
+                    if prev is not None:
+                        in_references_section = prev[1]
+                except Exception as carry_err:
+                    logger.debug("Reference-section carry-over failed: %s", carry_err)
 
             # Assign pages evenly or using paragraph page_number if provided
             total_p = len(paragraphs)
