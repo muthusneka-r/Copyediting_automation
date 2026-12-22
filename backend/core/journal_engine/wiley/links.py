@@ -12,8 +12,15 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
-_URL = re.compile(r"https?://[^\s<>\"'\]\)]+[^\s<>\"'\]\).,;:]")
+_URL = re.compile(r"https?://[^\s<>\"'\]]*[^\s<>\"'\].,;:]")
 _LIMIT = 30
+
+
+def _trim(url):
+    """Drop a closing bracket or punctuation that belongs to the sentence, not the link."""
+    while url and (url[-1] in ".,;:" or (url[-1] == ")" and url.count(")") > url.count("("))):
+        url = url[:-1]
+    return url
 
 
 def _public(url):
@@ -55,7 +62,9 @@ def check_links(paragraphs):
     seen = {}
     for index, text in enumerate(paragraphs):
         for m in _URL.finditer(text):
-            seen.setdefault(m.group(0), (index, m.start()))
+            url = _trim(m.group(0))
+            if url:
+                seen.setdefault(url, (index, m.start()))
     urls = list(seen)[:_LIMIT]
     with ThreadPoolExecutor(max_workers=8) as pool:
         reasons = list(pool.map(_broken, urls))
